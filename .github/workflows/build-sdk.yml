@@ -1,0 +1,102 @@
+name: Build Android SDK (aarch64)
+run-name: Build SDK ${{ inputs.tag }} (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "AOSP source tag (android-* or platform-tools-*)"
+        required: true
+        default: "android-17.0.0_r1"
+      ndk_version:
+        description: "Official NDK version for bionic clang"
+        required: true
+        default: "30"
+      ndk_revision:
+        description: "Official NDK revision letter (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@v10
+        with:
+          root-reserve-mb: 5120
+          swap-size-mb: 5120
+          remove-dotnet: true
+          remove-android: true
+          remove-haskell: true
+          remove-codeql: true
+          remove-docker-images: true
+          build-mount-path: /mnt
+
+      - name: Prepare /mnt/build
+        run: |
+          sudo mkdir -p /mnt/build
+          sudo chown "$(id -u):$(id -g)" /mnt/build
+          rmdir "$GITHUB_WORKSPACE"
+          ln -s /mnt/build "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates aria2 xz-utils unzip zip p7zip-full git make cmake ninja-build \
+            build-essential clang lld file tree patch openjdk-21-jre-headless \
+            bison flex m4 python3 autoconf automake libtool autoconf-archive pkg-config \
+            zlib1g-dev libssl-dev libxml2-dev liblzma-dev libbz2-dev uuid-dev cpio bzip2 \
+            cargo rustc
+          sudo tee /usr/local/bin/fetch >/dev/null <<'EOF'
+          #!/bin/sh
+          i=0
+          until aria2c --console-log-level=error --check-certificate=false --max-tries=5 --retry-wait=2 --connect-timeout=15 --allow-overwrite=true --auto-file-renaming=false "$@"; do
+            i=$((i+1)); [ "$i" -ge 5 ] && { echo "fetch: giving up after $i attempts" >&2; exit 1; }
+            echo "fetch: aria2c failed, retry $i/5 in 2s..." >&2; sleep 2
+          done
+          EOF
+          sudo chmod +x /usr/local/bin/fetch
+
+      - name: Build Android SDK (aarch64-linux-android)
+        working-directory: sdk
+        env:
+          PLATFORM: bionic
+          TARGET: aarch64-linux-android
+          TAG: ${{ inputs.tag }}
+          NDK_VERSION: ${{ inputs.ndk_version }}
+          NDK_REVISION: ${{ inputs.ndk_revision }}
+        run: |
+          export ROOTDIR="$PWD"
+          export HOME="$PWD"
+          scripts/fetch-source.sh
+          scripts/build.sh
+          scripts/make-sdk.sh
+
+      - name: Resolve release version
+        id: release
+        run: |
+          ver="$(sed -n 's/^Pkg\.Revision=//p' sdk/src/development/sdk/plat_tools_source.prop_template 2>/dev/null || true)"
+          ver="${ver:-${{ inputs.tag }}}"
+          echo "tag=sdk-${ver}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA256
+        working-directory: sdk
+        run: sha256sum android-sdk-aarch64-linux-android.tar.xz > android-sdk-aarch64-linux-android.tar.xz.sha256
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: Android SDK ${{ steps.release.outputs.version }} (aarch64)
+          files: |
+            sdk/android-sdk-aarch64-linux-android.tar.xz
+            sdk/android-sdk-aarch64-linux-android.tar.xz.sha256
+          fail_on_unmatched_files: true

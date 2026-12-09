@@ -1,0 +1,96 @@
+name: Build Flutter (aarch64)
+run-name: Build Flutter (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Flutter version override (defaults to flutter/VERSION)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-flutter
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: |
+          set -eu
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(tr -d '[:space:]' < flutter/VERSION)"
+          fi
+          [ -n "$VERSION" ] || { echo "Flutter VERSION is empty"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=flutter-$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (aarch64)
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: flutter-aarch64-${{ needs.resolve.outputs.version }}
+          max-size: 4G
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfreetype-dev libfontconfig-dev ninja-build
+
+      - name: Setup depot_tools
+        uses: newkdev/setup-depot-tools@v1.0.1
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Build Flutter (aarch64)
+        working-directory: flutter
+        env:
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          python3 build.py \
+            --version "${{ needs.resolve.outputs.version }}" \
+            --arch arm64 \
+            --work-dir "$RUNNER_TEMP/flutter-build" \
+            --output-dir dist
+          sha256sum dist/*.tar.xz > dist/SHA256SUMS
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          name: Flutter ${{ needs.resolve.outputs.version }} (aarch64)
+          prerelease: ${{ contains(needs.resolve.outputs.version, '-') }}
+          files: |
+            flutter/dist/*.tar.xz
+            flutter/dist/SHA256SUMS
+          fail_on_unmatched_files: true

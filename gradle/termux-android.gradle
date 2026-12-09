@@ -1,0 +1,21 @@
+// Global Gradle init script for Termux (aarch64)
+// Installed at: ~/.gradle/init.d/termux-android.gradle
+// Automatically overrides Maven's x86_64 aapt2 with Termux's aarch64 aapt2.
+
+def prefix = System.getenv("PREFIX") ?: "/data/data/com.termux/files/usr"
+def buildToolsRoot = new File("${prefix}/opt/android-sdk/build-tools")
+
+if (buildToolsRoot.isDirectory()) {
+    def versions = buildToolsRoot.listFiles()
+        ?.findAll { it.isDirectory() && new File(it, "aapt2").canExecute() }
+        ?.sort { a, b -> b.name <=> a.name }
+
+    if (versions && !versions.isEmpty()) {
+        def aapt2Bin = new File(versions[0], "aapt2").absolutePath
+        gradle.beforeProject { project ->
+            if (!project.hasProperty("android.aapt2FromMavenOverride")) {
+                project.extensions.extraProperties.set("android.aapt2FromMavenOverride", aapt2Bin)
+            }
+        }
+    }
+}
