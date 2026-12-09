@@ -24,6 +24,27 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates aria2 xz-utils unzip zip p7zip-full git make cmake ninja-build \
+            build-essential clang lld file tree patch openjdk-21-jre-headless \
+            bison flex m4 python3 autoconf automake libtool autoconf-archive pkg-config \
+            zlib1g-dev libssl-dev libxml2-dev liblzma-dev libbz2-dev uuid-dev cpio bzip2 \
+            cargo rustc
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo tee /usr/local/bin/fetch >/dev/null <<'EOF'
+          #!/bin/sh
+          i=0
+          until aria2c --console-log-level=error --check-certificate=false --max-tries=5 --retry-wait=2 --connect-timeout=15 --allow-overwrite=true --auto-file-renaming=false "$@"; do
+            i=$((i+1)); [ "$i" -ge 5 ] && { echo "fetch: giving up after $i attempts" >&2; exit 1; }
+            echo "fetch: aria2c failed, retry $i/5 in 2s..." >&2; sleep 2
+          done
+          EOF
+          sudo chmod +x /usr/local/bin/fetch
+
       - name: Maximize build space
         uses: easimon/maximize-build-space@v10
         with:
@@ -44,25 +65,6 @@ jobs:
           ln -s /mnt/build "$GITHUB_WORKSPACE"
 
       - uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ca-certificates aria2 xz-utils unzip zip p7zip-full git make cmake ninja-build \
-            build-essential clang lld file tree patch openjdk-21-jre-headless \
-            bison flex m4 python3 autoconf automake libtool autoconf-archive pkg-config \
-            zlib1g-dev libssl-dev libxml2-dev liblzma-dev libbz2-dev uuid-dev cpio bzip2 \
-            cargo rustc
-          sudo tee /usr/local/bin/fetch >/dev/null <<'EOF'
-          #!/bin/sh
-          i=0
-          until aria2c --console-log-level=error --check-certificate=false --max-tries=5 --retry-wait=2 --connect-timeout=15 --allow-overwrite=true --auto-file-renaming=false "$@"; do
-            i=$((i+1)); [ "$i" -ge 5 ] && { echo "fetch: giving up after $i attempts" >&2; exit 1; }
-            echo "fetch: aria2c failed, retry $i/5 in 2s..." >&2; sleep 2
-          done
-          EOF
-          sudo chmod +x /usr/local/bin/fetch
 
       - name: Build Android SDK (aarch64-linux-android)
         working-directory: sdk
