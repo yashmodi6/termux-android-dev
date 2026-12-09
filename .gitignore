@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.tar.xz
 *.tar.gz
+!ndk/sources/*.tar.gz
 *.sha256
 sdk/src/
 sdk/build/
