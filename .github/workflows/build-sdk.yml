@@ -31,10 +31,10 @@ jobs:
             ca-certificates aria2 xz-utils unzip zip p7zip-full git make cmake ninja-build \
             build-essential clang lld file tree patch openjdk-21-jre-headless \
             bison flex m4 python3 autoconf automake libtool autoconf-archive pkg-config \
-            zlib1g-dev libssl-dev libxml2-dev liblzma-dev libbz2-dev uuid-dev cpio bzip2 \
-            cargo rustc
+            zlib1g-dev libssl-dev libxml2-dev liblzma-dev libbz2-dev uuid-dev cpio bzip2
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
+          rustup target add aarch64-linux-android
           sudo tee /usr/local/bin/fetch >/dev/null <<'EOF'
           #!/bin/sh
           i=0
@@ -75,6 +75,8 @@ jobs:
           NDK_VERSION: ${{ inputs.ndk_version }}
           NDK_REVISION: ${{ inputs.ndk_revision }}
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export ROOTDIR="$PWD"
           export HOME="$PWD"
           scripts/fetch-source.sh
