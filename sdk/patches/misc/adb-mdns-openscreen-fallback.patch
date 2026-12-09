@@ -1,0 +1,34 @@
+Make adb's Rust mDNS bridge optional: targets without a Rust std build adb
+with -DADB_NO_RUST_MDNS (builder/overlay/adb.bp, scripts/build.sh) and use
+the openscreen backend, which is fully functional, instead.
+
+--- a/src/adb/client/transport_mdns.cpp
++++ b/src/adb/client/transport_mdns.cpp
+@@ -37,8 +37,10 @@
+ #include "adb_trace.h"
+ #include "adb_utils.h"
+ #include "adb_wifi.h"
++#ifndef ADB_NO_RUST_MDNS
+ #include "client/adbmdns/adbmdns.h"
+ #include "client/adbmdns/adbmdns_bridge.h"
++#endif
+ #include "client/discovered_services.h"
+ #include "client/mdns_utils.h"
+ #include "client/openscreen/mdns_service.h"
+@@ -132,11 +134,16 @@
+ /////////////////////////////////////////////////////////////////////////////////
+
+ void init_mdns_transport_discovery() {
++#ifdef ADB_NO_RUST_MDNS
++    // No Rust mDNS bridge for this target; openscreen is the only backend.
++    StartOpenScreenDiscovery();
++#else
+     if (mdns::should_use_openscreen()) {
+         StartOpenScreenDiscovery();
+     } else {
+         StartAdbMdnsDiscovery();
+     }
++#endif
+ }
+
+ bool adb_secure_connect_by_service_name(const std::string& instance_name) {

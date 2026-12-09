@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.tar.xz
+*.tar.gz
+*.sha256
+sdk/src/
+sdk/build/
+ndk/build/
+cmake/build/
+flutter/dist/

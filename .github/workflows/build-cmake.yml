@@ -1,0 +1,77 @@
+name: Build Android CMake (aarch64)
+run-name: Build CMake ${{ inputs.cmake_version }} (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cmake_version:
+        description: "CMake Version"
+        required: true
+        default: "4.1.2"
+      ninja_version:
+        description: "Ninja Version"
+        required: true
+        default: "1.12.1"
+      ndk_version:
+        description: "Official NDK version for android clang"
+        required: true
+        default: "30"
+      ndk_revision:
+        description: "Official NDK revision letter (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates aria2 xz-utils unzip zip git make cmake ninja-build \
+            build-essential clang lld file patch perl python3 pkg-config
+          sudo tee /usr/local/bin/fetch >/dev/null <<'EOF'
+          #!/bin/sh
+          i=0
+          until aria2c --console-log-level=error --check-certificate=false --max-tries=5 --retry-wait=2 --connect-timeout=15 --allow-overwrite=true --auto-file-renaming=false "$@"; do
+            i=$((i+1)); [ "$i" -ge 5 ] && { echo "fetch: giving up after $i attempts" >&2; exit 1; }
+            echo "fetch: aria2c failed, retry $i/5 in 2s..." >&2; sleep 2
+          done
+          EOF
+          sudo chmod +x /usr/local/bin/fetch
+
+      - name: Build CMake + Ninja (aarch64-linux-android)
+        working-directory: cmake
+        env:
+          PLATFORM: android
+          TARGET: aarch64-linux-android
+          CMAKE_VERSION: ${{ inputs.cmake_version }}
+          NINJA_VERSION: ${{ inputs.ninja_version }}
+          NDK_VERSION: ${{ inputs.ndk_version }}
+          NDK_REVISION: ${{ inputs.ndk_revision }}
+        run: |
+          export ROOTDIR="$PWD"
+          export HOME="$PWD"
+          scripts/build-openssl.sh
+          scripts/build.sh
+          scripts/make-cmake.sh
+
+      - name: Generate SHA256
+        working-directory: cmake
+        run: sha256sum cmake-aarch64-linux-android.tar.xz > cmake-aarch64-linux-android.tar.xz.sha256
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cmake-${{ inputs.cmake_version }}
+          name: Android CMake ${{ inputs.cmake_version }} (aarch64)
+          files: |
+            cmake/cmake-aarch64-linux-android.tar.xz
+            cmake/cmake-aarch64-linux-android.tar.xz.sha256
+          fail_on_unmatched_files: true

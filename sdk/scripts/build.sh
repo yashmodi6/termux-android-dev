@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Cross-build the SDK host tools for one target from the project builder/
+# generates out of the sources' Android.bp. Run fetch-source.sh first.
+# Env: PLATFORM (bionic), TARGET, ARCH, ROOTDIR, OUT,
+# JOBS, NDK_VERSION/NDK_REVISION, ANDROID_PLATFORM, PLATFORM_TOOLS_VERSION.
+set -euo pipefail
+
+ROOTDIR="${ROOTDIR:-$PWD}"
+: "${PLATFORM:?set PLATFORM}" "${TARGET:?set TARGET}"
+ARCH="${ARCH:-${TARGET%%-*}}"
+OUT="${OUT:-$ROOTDIR/out}"
+JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+BUILD_DIR="${BUILD_DIR:-$ROOTDIR/build}"
+cd "$ROOTDIR"
+
+log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+
+# cargo fetches crates for the Rust parts; its default 2 retries give up on a
+# brief crates.io outage.
+export CARGO_NET_RETRY="${CARGO_NET_RETRY:-10}"
+
+# Re-run aria2c on any failure so transient GitHub 5xx recover (older aria2 lacks
+# --retry-on-unknown). Args pass through, e.g. fetch --dir=/tmp -o f.zip URL.
+fetch() {
+  local i=0
+  until aria2c --console-log-level=error --check-certificate=false \
+               --max-tries=5 --retry-wait=2 --connect-timeout=15 \
+               --allow-overwrite=true --auto-file-renaming=false "$@"; do
+    i=$((i + 1)); [ "$i" -ge 5 ] && { echo "fetch: giving up after $i attempts" >&2; return 1; }
+    echo "fetch: aria2c failed, retry $i/5 in 2s..." >&2; sleep 2
+  done
+}
+
+# Unpack ARCHIVE into DEST, picking the tool from the extension.
+unpack() {
+  case "$1" in
+    *.tar.gz|*.tgz) tar -xzf "$1" -C "$2" ;;
+    *.tar.xz)       tar -xJf "$1" -C "$2" ;;
+    *.tar.bz2)      tar -xjf "$1" -C "$2" ;;
+    *.zip)          unzip -qq -o "$1" -d "$2" ;;
+    *) echo "unpack: don't know how to unpack $1" >&2; return 1 ;;
+  esac
+}
+
+# Download URL to ARCHIVE and unpack it into DEST (default: .). aria2c can't
+# spot a truncated chunked download (it exits 0), and unpacking is the only
+# integrity check, so the retry wraps both. Usage: fetch_unpack URL ARCHIVE [DEST]
+fetch_unpack() {
+  local url="$1" archive="$2" dest="${3:-.}" i=0
+  mkdir -p "$dest"
+  while :; do
+    rm -f "$archive" "$archive.aria2"
+    if fetch --dir="$(dirname "$archive")" -o "$(basename "$archive")" "$url" \
+       && unpack "$archive" "$dest"; then
+      rm -f "$archive"
+      return 0
+    fi
+    i=$((i + 1))
+    [ "$i" -ge 5 ] && { echo "fetch_unpack: $url still incomplete after $i attempts" >&2; return 1; }
+    echo "fetch_unpack: $(basename "$archive") came down incomplete, retry $i/5 in $((5 * i))s..." >&2
+    sleep $((5 * i))
+  done
+}
+
+# --- toolchain selection (bionic NDK clang) -----------------------------------
+CROSS_CMAKE_EXTRA=()
+SOONG_VARS=()
+EXE_LDFLAGS_EXTRA=""
+CROSS_ASMFLAGS=""
+CROSS_CXXFLAGS_EXTRA=""
+case "$PLATFORM" in
+  bionic)
+    # Android host tools against bionic via the official NDK clang (own sysroot).
+    # SYSTEM_NAME stays Linux so CMake uses our clang, not its NDK machinery.
+    : "${NDK_VERSION:?set NDK_VERSION for the bionic build}"
+    NDK_REVISION="${NDK_REVISION:-}"
+    API="${ANDROID_PLATFORM:-24}"
+    if [ "$API" -lt 24 ]; then
+      echo "bionic build requires ANDROID_PLATFORM >= 24 (got $API)." >&2
+      exit 1
+    fi
+    NDK_NAME="android-ndk-r${NDK_VERSION}${NDK_REVISION}"
+    NDK_DIR="$ROOTDIR/$NDK_NAME"
+    if [ ! -d "$NDK_DIR" ]; then
+      log "Downloading official NDK ($NDK_NAME)"
+      fetch_unpack "https://dl.google.com/android/repository/${NDK_NAME}-linux.zip" "$ROOTDIR/ndk.zip" "$ROOTDIR"
+    fi
+    TC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64"
+    CROSS_CC="$TC/bin/${TARGET}${API}-clang"; CROSS_CXX="${CROSS_CC}++"
+    CROSS_LD="$TC/bin/ld"; CROSS_AR="$TC/bin/llvm-ar"; CROSS_RANLIB="$TC/bin/llvm-ranlib"
+    CROSS_STRIP="$TC/bin/llvm-strip"; CROSS_OBJCOPY="$TC/bin/llvm-objcopy"
+    SYSTEM_NAME=Linux
+    # host_compat.h fills in what bionic below the newest API level lacks.
+    CROSS_CFLAGS="-Wno-error=date-time -fno-sanitize=undefined -include $ROOTDIR/patches/misc/host_compat.h -static"
+    # r30's libc.a carries Rust's libstd, so rust_eh_personality arrives both
+    # from there and from our own Rust shim in libtermuxadb.a. Both are the same
+    # routine out of two toolchains; let the linker keep the first.
+    CROSS_LDFLAGS="-static -Wl,-z,max-page-size=16384 -Wl,--allow-multiple-definition"
+    # arm/arm64 executables need an 8-word-aligned PT_TLS to clear bionic's TCB
+    # slots, or the loader aborts with "executable's TLS segment is underaligned".
+    # crtbegin only supplies that from API 29, so link our own copy into every
+    # tool. Preprocessor-guarded, hence built unconditionally.
+    log "Building bionic TLS alignment stub"
+    mkdir -p "$BUILD_DIR"
+    "$CROSS_CC" -c "$ROOTDIR/patches/misc/bionic_tls_align.S" -o "$BUILD_DIR/bionic_tls_align.o"
+    EXE_LDFLAGS_EXTRA="$BUILD_DIR/bionic_tls_align.o"
+    log "Building bionic madvise wrap for older kernel compatibility"
+    "$CROSS_CC" -O2 -c "$ROOTDIR/patches/misc/bionic_wipeonfork_compat.c" -o "$BUILD_DIR/bionic_wipeonfork_compat.o"
+    EXE_LDFLAGS_EXTRA="$EXE_LDFLAGS_EXTRA $BUILD_DIR/bionic_wipeonfork_compat.o -Wl,--wrap=madvise"
+    # termux-usb shim: built into bionic adb/fastboot, inert until LIBUSB_TERMUX_IMPL=1.
+    RUST_TARGET="$TARGET"
+    export CARGO_HOME="${CARGO_HOME:-$ROOTDIR/.cargo}"
+    export "CARGO_TARGET_$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER=$CROSS_CC"
+    log "Building libtermuxadb ($RUST_TARGET)"
+    ( cd "$ROOTDIR/patches/termux/libtermuxadb" && cargo build --release --target "$RUST_TARGET" )
+    TERMUXADB_A="$ROOTDIR/patches/termux/libtermuxadb/target/$RUST_TARGET/release/libtermuxadb.a"
+    [ -f "$TERMUXADB_A" ] || { echo "termux shim: $TERMUXADB_A not built" >&2; exit 1; }
+    SOONG_VARS+=(--var sdk:termux_usb=true)
+    CROSS_CMAKE_EXTRA+=("-DTERMUXADB_LIB=$TERMUXADB_A")
+    ;;
+  *) echo "Unknown/unsupported PLATFORM='$PLATFORM'" >&2; exit 1 ;;
+esac
+export CROSS_CC CROSS_CXX CROSS_LD CROSS_AR CROSS_RANLIB CROSS_STRIP CROSS_OBJCOPY CROSS_LDFLAGS
+
+ADBMDNS_RUST_TARGET="$TARGET"
+
+# Older adb releases predate the Rust bridge.
+MDNS_CRATE="$ROOTDIR/src/adb/client/adbmdns"
+if [ -n "$ADBMDNS_RUST_TARGET" ] && [ ! -f "$MDNS_CRATE/Cargo.toml" ]; then
+  log "adb mDNS: no Rust bridge in these sources -> openscreen"
+  ADBMDNS_RUST_TARGET=""
+fi
+
+if [ -n "$ADBMDNS_RUST_TARGET" ]; then
+  RUST_SYSROOT="$(rustc --print sysroot 2>/dev/null || echo /opt/rust)"
+  if [ ! -d "$RUST_SYSROOT/lib/rustlib/$ADBMDNS_RUST_TARGET" ]; then
+    log "adb mDNS: rust-std for $ADBMDNS_RUST_TARGET not installed -> openscreen fallback"
+    ADBMDNS_RUST_TARGET=""
+  fi
+fi
+
+if [ -n "$ADBMDNS_RUST_TARGET" ]; then
+  export CARGO_HOME="${CARGO_HOME:-$ROOTDIR/.cargo}"
+  export "CARGO_TARGET_$(echo "$ADBMDNS_RUST_TARGET" | tr 'a-z-' 'A-Z_')_LINKER=$CROSS_CC"
+  log "Building adb mDNS bridge / libzeroconf ($ADBMDNS_RUST_TARGET)"
+  ( cd "$MDNS_CRATE" && cargo rustc --release --target "$ADBMDNS_RUST_TARGET" --crate-type staticlib )
+  ADBMDNS_A="$MDNS_CRATE/target/$ADBMDNS_RUST_TARGET/release/libzeroconf.a"
+  [ -f "$ADBMDNS_A" ] || { echo "adb mDNS bridge: $ADBMDNS_A not built" >&2; exit 1; }
+  SOONG_VARS+=(--var sdk:rust_mdns=true)
+  CROSS_CMAKE_EXTRA+=("-DADBMDNS_LIB=$ADBMDNS_A")
+else
+  log "adb mDNS: no Rust std for $TARGET -> openscreen fallback"
+fi
+
+# --- host protoc: AOSP's own aprotoc from the same protobuf tree -------------
+# Generated code must match the libprotobuf it links against, so build the
+# protoc of these very sources, with the build machine's clang.
+HOST_BUILD="$BUILD_DIR/host"
+PROTOC="$HOST_BUILD/cmake/bin/aprotoc"
+if [ ! -x "$PROTOC" ]; then
+  log "Building host protoc (aprotoc)"
+  case "$(uname -m)" in
+    x86_64)        HOST_ARCH=x86_64 ;;
+    aarch64|arm64) HOST_ARCH=arm64 ;;
+    *)             HOST_ARCH="$(uname -m)" ;;
+  esac
+  python3 -m builder --root "$ROOTDIR" --os linux_glibc --arch "$HOST_ARCH" \
+    --tools aprotoc --var sdk:host_protoc=true --out "$HOST_BUILD/generated"
+  cmake -GNinja -S "$HOST_BUILD/generated" -B "$HOST_BUILD/cmake" \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_ASM_COMPILER=clang
+  ninja -C "$HOST_BUILD/cmake" -j"$JOBS" aprotoc
+fi
+
+# --- the SDK host tools -----------------------------------------------------
+[ -n "${PLATFORM_TOOLS_VERSION:-}" ] && SOONG_VARS+=(--var "sdk:platform_tools_version=$PLATFORM_TOOLS_VERSION")
+
+log "Generating CMake from Android.bp ($PLATFORM / $TARGET)"
+python3 -m builder --root "$ROOTDIR" --platform "$PLATFORM" --triple "$TARGET" \
+  "${SOONG_VARS[@]}" --out "$BUILD_DIR/generated"
+
+log "Configuring SDK ($PLATFORM / $TARGET)"
+# No CMAKE_BUILD_TYPE: the generated project carries Soong's -O2 and
+# hardening flags (builder/overlay/global.bp).
+cmake -GNinja \
+  -S "$BUILD_DIR/generated" \
+  -B "$BUILD_DIR/cmake" \
+  -DCMAKE_SYSTEM_NAME="$SYSTEM_NAME" \
+  -DCMAKE_CROSSCOMPILING=True \
+  -DCMAKE_SYSTEM_PROCESSOR="$ARCH" \
+  -DCMAKE_C_COMPILER="$CROSS_CC" \
+  -DCMAKE_CXX_COMPILER="$CROSS_CXX" \
+  -DCMAKE_ASM_COMPILER="$CROSS_CC" \
+  -DCMAKE_LINKER="$CROSS_LD" \
+  -DCMAKE_OBJCOPY="$CROSS_OBJCOPY" \
+  -DCMAKE_AR="$CROSS_AR" \
+  -DCMAKE_RANLIB="$CROSS_RANLIB" \
+  -DCMAKE_STRIP="$CROSS_STRIP" \
+  -DCMAKE_C_FLAGS="$CROSS_CFLAGS" \
+  -DCMAKE_CXX_FLAGS="$CROSS_CFLAGS $CROSS_CXXFLAGS_EXTRA" \
+  -DCMAKE_ASM_FLAGS="$CROSS_ASMFLAGS" \
+  -DCMAKE_EXE_LINKER_FLAGS="$CROSS_LDFLAGS $EXE_LDFLAGS_EXTRA" \
+  -DCMAKE_SHARED_LINKER_FLAGS="$CROSS_LDFLAGS" \
+  -DPROTOC="$PROTOC" \
+  "${CROSS_CMAKE_EXTRA[@]}"
+
+log "Building"
+ninja -C "$BUILD_DIR/cmake" -j"$JOBS"
+
+# --- strip + stage ----------------------------------------------------------
+# Every executable lands flat in bin/ (aapt2, adb, adb.exe, ...), which is
+# where make-sdk.sh looks for them.
+log "Stripping host tools"
+for f in "$BUILD_DIR/cmake/bin"/*; do
+  # cctools strip notes that stripping invalidates the (ad-hoc) code signature
+  # of every Mach-O it touches; drop just that line.
+  [ -f "$f" ] && "$CROSS_STRIP" "$f" 2> >(grep -v 'invalidate the code signature' >&2) || true
+done
+
+mkdir -p "$OUT"
+rm -rf "$OUT/bin-$TARGET"
+cp -R "$BUILD_DIR/cmake/bin" "$OUT/bin-$TARGET"
+log "Done -> $OUT/bin-$TARGET"
