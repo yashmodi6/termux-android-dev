@@ -91,16 +91,19 @@ jobs:
           echo "tag=sdk-${ver}" >> "$GITHUB_OUTPUT"
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
 
-      - name: Generate SHA256
+      - name: Package & checksum
         working-directory: sdk
-        run: sha256sum android-sdk-aarch64-linux-android.tar.xz > android-sdk-aarch64-linux-android.tar.xz.sha256
+        run: |
+          ASSET="sdk-${{ steps.release.outputs.version }}-aarch64.tar.xz"
+          mv android-sdk-aarch64-linux-android.tar.xz "$ASSET"
+          sha256sum "$ASSET" > "${ASSET}.sha256"
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
-          name: Android SDK ${{ steps.release.outputs.version }} (aarch64)
+          name: Android SDK ${{ steps.release.outputs.version }}
           files: |
-            sdk/android-sdk-aarch64-linux-android.tar.xz
-            sdk/android-sdk-aarch64-linux-android.tar.xz.sha256
+            sdk/sdk-${{ steps.release.outputs.version }}-aarch64.tar.xz
+            sdk/sdk-${{ steps.release.outputs.version }}-aarch64.tar.xz.sha256
           fail_on_unmatched_files: true

@@ -19,7 +19,7 @@ mkdir -p "$PREFIX/opt/android-sdk"
 ```
 
 ```bash
-axel -n 8 -o "$TMPDIR/android-sdk.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<SDK_TAG>/android-sdk-aarch64-linux-android.tar.xz"
+axel -n 8 -o "$TMPDIR/android-sdk.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<SDK_TAG>/<SDK_TAG>-aarch64.tar.xz"
 ```
 
 ```bash
@@ -59,7 +59,7 @@ mkdir -p "$PREFIX/opt/android-ndk"
 ```
 
 ```bash
-axel -n 8 -o "$TMPDIR/android-ndk.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<NDK_TAG>/android-<NDK_TAG>-aarch64-linux-android.tar.xz"
+axel -n 8 -o "$TMPDIR/android-ndk.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<NDK_TAG>/<NDK_TAG>-aarch64.tar.xz"
 ```
 
 ```bash
@@ -79,7 +79,7 @@ mkdir -p "$PREFIX/opt/android-cmake"
 ```
 
 ```bash
-axel -n 8 -o "$TMPDIR/android-cmake.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<CMAKE_TAG>/cmake-aarch64-linux-android.tar.xz"
+axel -n 8 -o "$TMPDIR/android-cmake.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<CMAKE_TAG>/<CMAKE_TAG>-aarch64.tar.xz"
 ```
 
 ```bash
@@ -92,10 +92,10 @@ rm -f "$TMPDIR/android-cmake.tar.xz"
 
 ## 5. Flutter SDK
 
-Replace `<FLUTTER_VERSION>` with the version from the latest `flutter-*` tag in [Releases](https://github.com/yashmodi6/termux-android-dev/releases).
+Replace `<FLUTTER_TAG>` with the latest `flutter-*` tag in [Releases](https://github.com/yashmodi6/termux-android-dev/releases).
 
 ```bash
-axel -n 8 -o "$TMPDIR/flutter.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/flutter-<FLUTTER_VERSION>/flutter_<FLUTTER_VERSION>_aarch64.tar.xz"
+axel -n 8 -o "$TMPDIR/flutter.tar.xz" "https://github.com/yashmodi6/termux-android-dev/releases/download/<FLUTTER_TAG>/<FLUTTER_TAG>-aarch64.tar.xz"
 ```
 
 ```bash

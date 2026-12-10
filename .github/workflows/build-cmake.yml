@@ -62,16 +62,19 @@ jobs:
           scripts/build.sh
           scripts/make-cmake.sh
 
-      - name: Generate SHA256
+      - name: Package & checksum
         working-directory: cmake
-        run: sha256sum cmake-aarch64-linux-android.tar.xz > cmake-aarch64-linux-android.tar.xz.sha256
+        run: |
+          ASSET="cmake-${{ inputs.cmake_version }}-aarch64.tar.xz"
+          mv cmake-aarch64-linux-android.tar.xz "$ASSET"
+          sha256sum "$ASSET" > "${ASSET}.sha256"
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: cmake-${{ inputs.cmake_version }}
-          name: Android CMake ${{ inputs.cmake_version }} (aarch64)
+          name: CMake ${{ inputs.cmake_version }}
           files: |
-            cmake/cmake-aarch64-linux-android.tar.xz
-            cmake/cmake-aarch64-linux-android.tar.xz.sha256
+            cmake/cmake-${{ inputs.cmake_version }}-aarch64.tar.xz
+            cmake/cmake-${{ inputs.cmake_version }}-aarch64.tar.xz.sha256
           fail_on_unmatched_files: true

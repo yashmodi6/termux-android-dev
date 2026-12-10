@@ -21,15 +21,15 @@ curl -fsSL https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/s
 
 Prefer step-by-step commands? See [MANUAL.md](MANUAL.md).
 
-### Installer Flags
+### Selective / Pinned Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/setup.sh -o setup.sh
-bash setup.sh --no-ndk --no-cmake --no-flutter
+bash setup.sh --sdk --flutter
 ```
 
-- `--no-ndk` / `--no-cmake` / `--no-flutter` — skip optional components
-- `--sdk-tag` / `--ndk-tag` / `--cmake-tag` / `--flutter-tag` — install a specific release tag
+- `--sdk` / `--ndk` / `--cmake` / `--flutter` — install only selected components (default: all)
+- Pin a version with `=<ver>`, e.g. `--sdk=37.0.0`, `--ndk=r30`, `--cmake=4.1.2`, `--flutter=3.51.0-0.2.pre`
 
 ## Usage
 

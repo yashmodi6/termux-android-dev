@@ -79,18 +79,19 @@ jobs:
           export HOME="$PWD"
           scripts/make-ndk.sh
 
-      - name: Generate SHA256
+      - name: Package & checksum
         working-directory: ndk
         run: |
-          ARCHIVE="android-ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64-linux-android.tar.xz"
-          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+          ASSET="ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64.tar.xz"
+          mv "android-ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64-linux-android.tar.xz" "$ASSET"
+          sha256sum "$ASSET" > "${ASSET}.sha256"
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ndk-r${{ inputs.version }}${{ inputs.revision }}
-          name: Android NDK r${{ inputs.version }}${{ inputs.revision }} (aarch64)
+          name: Android NDK r${{ inputs.version }}${{ inputs.revision }}
           files: |
-            ndk/android-ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64-linux-android.tar.xz
-            ndk/android-ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64-linux-android.tar.xz.sha256
+            ndk/ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64.tar.xz
+            ndk/ndk-r${{ inputs.version }}${{ inputs.revision }}-aarch64.tar.xz.sha256
           fail_on_unmatched_files: true
