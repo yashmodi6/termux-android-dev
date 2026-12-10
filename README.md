@@ -11,7 +11,7 @@
   <a href="https://github.com/yashmodi6/termux-android-dev/actions"><img src="https://img.shields.io/github/actions/workflow/status/yashmodi6/termux-android-dev/build-flutter.yml?style=for-the-badge&label=Flutter" alt="Flutter Build"></a>
 </p>
 
-Android SDK, Android NDK, CMake, Gradle, and Flutter (`debug`, `profile`, `release`) for **Termux (`aarch64`)**.
+Android SDK, Android NDK, CMake, Gradle, and Flutter for **Termux (`aarch64`)**.
 
 ## Quick Install
 
