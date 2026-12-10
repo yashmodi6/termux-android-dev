@@ -4,14 +4,15 @@ set -euo pipefail
 # Termux Android + Gradle + Flutter Setup Script (aarch64 only)
 # Repository: https://github.com/yashmodi6/termux-android-dev
 
-REPO="${TERMUX_ANDROID_REPO:-yashmodi6/termux-android-dev}"
+REPO="yashmodi6/termux-android-dev"
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 
-INSTALL_SDK=true
-INSTALL_NDK=true
-INSTALL_CMAKE=true
-INSTALL_FLUTTER=true
+INSTALL_SDK=false
+INSTALL_NDK=false
+INSTALL_CMAKE=false
+INSTALL_FLUTTER=false
+SELECTIVE=false
 
 SDK_TAG="${SDK_TAG:-}"
 NDK_TAG="${NDK_TAG:-}"
@@ -34,33 +35,46 @@ usage() {
     cat <<EOF
 Usage: bash setup.sh [options]
 
-Options:
-  --repo <owner/repo>     GitHub repo hosting releases (default: $REPO)
-  --sdk-tag <tag>         Specific release tag for Android SDK (e.g. sdk-37.0.0)
-  --ndk-tag <tag>         Specific release tag for Android NDK (e.g. ndk-r30)
-  --cmake-tag <tag>       Specific release tag for CMake (e.g. cmake-4.1.2)
-  --flutter-tag <tag>     Specific release tag for Flutter (e.g. flutter-3.51.0-0.2.pre)
-  --no-ndk                Skip Android NDK installation
-  --no-cmake              Skip Android CMake installation
-  --no-flutter            Skip Flutter SDK installation
-  -h, --help              Show this help message
+By default (no flags), installs all components at their latest release.
+Pass component flags to install only what you need (optionally pinned with =<version>):
+
+  --sdk[=<ver>]       Install Android SDK (e.g. --sdk or --sdk=37.0.0)
+  --ndk[=<ver>]       Install Android NDK (e.g. --ndk or --ndk=r30)
+  --cmake[=<ver>]     Install Android CMake (e.g. --cmake or --cmake=4.1.2)
+  --flutter[=<ver>]   Install Flutter SDK (e.g. --flutter or --flutter=3.51.0-0.2.pre)
+  -h, --help          Show this help message
 EOF
+}
+
+normalize_tag() {
+    local prefix="$1" val="$2"
+    case "$val" in
+        "${prefix}"*) echo "$val" ;;
+        *)            echo "${prefix}${val}" ;;
+    esac
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo)        REPO="$2"; shift 2 ;;
-        --sdk-tag)     SDK_TAG="$2"; shift 2 ;;
-        --ndk-tag)     NDK_TAG="$2"; shift 2 ;;
-        --cmake-tag)   CMAKE_TAG="$2"; shift 2 ;;
-        --flutter-tag) FLUTTER_TAG="$2"; shift 2 ;;
-        --no-ndk)      INSTALL_NDK=false; shift ;;
-        --no-cmake)    INSTALL_CMAKE=false; shift ;;
-        --no-flutter)  INSTALL_FLUTTER=false; shift ;;
+        --sdk)         INSTALL_SDK=true; SELECTIVE=true; shift ;;
+        --sdk=*)       INSTALL_SDK=true; SELECTIVE=true; SDK_TAG="$(normalize_tag "sdk-" "${1#*=}")"; shift ;;
+        --ndk)         INSTALL_NDK=true; SELECTIVE=true; shift ;;
+        --ndk=*)       INSTALL_NDK=true; SELECTIVE=true; NDK_TAG="$(normalize_tag "ndk-" "${1#*=}")"; shift ;;
+        --cmake)       INSTALL_CMAKE=true; SELECTIVE=true; shift ;;
+        --cmake=*)     INSTALL_CMAKE=true; SELECTIVE=true; CMAKE_TAG="$(normalize_tag "cmake-" "${1#*=}")"; shift ;;
+        --flutter)     INSTALL_FLUTTER=true; SELECTIVE=true; shift ;;
+        --flutter=*)   INSTALL_FLUTTER=true; SELECTIVE=true; FLUTTER_TAG="$(normalize_tag "flutter-" "${1#*=}")"; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "Unknown option: $1" ;;
     esac
 done
+
+if [ "$SELECTIVE" = false ]; then
+    INSTALL_SDK=true
+    INSTALL_NDK=true
+    INSTALL_CMAKE=true
+    INSTALL_FLUTTER=true
+fi
 
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ]; then
@@ -115,7 +129,7 @@ download_and_verify() {
 if [ "$INSTALL_SDK" = true ]; then
     [ -n "$SDK_TAG" ] || SDK_TAG="$(resolve_tag "sdk-")"
     SDK_DIR="$PREFIX/opt/android-sdk"
-    SDK_URL="https://github.com/${REPO}/releases/download/${SDK_TAG}/android-sdk-aarch64-linux-android.tar.xz"
+    SDK_URL="https://github.com/${REPO}/releases/download/${SDK_TAG}/${SDK_TAG}-aarch64.tar.xz"
     SDK_ARCHIVE="$TMPDIR/android-sdk.tar.xz"
 
     download_and_verify "$SDK_URL" "$SDK_ARCHIVE" "${SDK_URL}.sha256"
@@ -146,7 +160,7 @@ fi
 if [ "$INSTALL_NDK" = true ]; then
     [ -n "$NDK_TAG" ] || NDK_TAG="$(resolve_tag "ndk-")"
     NDK_DIR="$PREFIX/opt/android-ndk"
-    NDK_URL="https://github.com/${REPO}/releases/download/${NDK_TAG}/android-${NDK_TAG}-aarch64-linux-android.tar.xz"
+    NDK_URL="https://github.com/${REPO}/releases/download/${NDK_TAG}/${NDK_TAG}-aarch64.tar.xz"
     NDK_ARCHIVE="$TMPDIR/android-ndk.tar.xz"
 
     download_and_verify "$NDK_URL" "$NDK_ARCHIVE" "${NDK_URL}.sha256"
@@ -164,7 +178,7 @@ if [ "$INSTALL_CMAKE" = true ]; then
     CMAKE_VER="${CMAKE_TAG#cmake-}"
     CMAKE_ROOT="$PREFIX/opt/android-cmake"
     CMAKE_DIR="$CMAKE_ROOT/$CMAKE_VER"
-    CMAKE_URL="https://github.com/${REPO}/releases/download/${CMAKE_TAG}/cmake-aarch64-linux-android.tar.xz"
+    CMAKE_URL="https://github.com/${REPO}/releases/download/${CMAKE_TAG}/${CMAKE_TAG}-aarch64.tar.xz"
     CMAKE_ARCHIVE="$TMPDIR/android-cmake.tar.xz"
 
     download_and_verify "$CMAKE_URL" "$CMAKE_ARCHIVE" "${CMAKE_URL}.sha256"
@@ -181,22 +195,10 @@ if [ "$INSTALL_FLUTTER" = true ]; then
     [ -n "$FLUTTER_TAG" ] || FLUTTER_TAG="$(resolve_tag "flutter-")"
     FLUTTER_VER="${FLUTTER_TAG#flutter-}"
     FLUTTER_DIR="$PREFIX/opt/flutter"
-    FLUTTER_URL="https://github.com/${REPO}/releases/download/${FLUTTER_TAG}/flutter_${FLUTTER_VER}_aarch64.tar.xz"
+    FLUTTER_URL="https://github.com/${REPO}/releases/download/${FLUTTER_TAG}/${FLUTTER_TAG}-aarch64.tar.xz"
     FLUTTER_ARCHIVE="$TMPDIR/flutter.tar.xz"
 
-    log "Downloading Flutter ($FLUTTER_VER)..."
-    rm -f "$FLUTTER_ARCHIVE" "${FLUTTER_ARCHIVE}.st"
-    axel -n 8 -o "$FLUTTER_ARCHIVE" "$FLUTTER_URL" || curl -fL -o "$FLUTTER_ARCHIVE" "$FLUTTER_URL" || die "Download failed: $FLUTTER_URL"
-
-    SHA_LIST_URL="https://github.com/${REPO}/releases/download/${FLUTTER_TAG}/SHA256SUMS"
-    if curl -fsSL "$SHA_LIST_URL" -o "${FLUTTER_ARCHIVE}.sums" 2>/dev/null; then
-        expected="$(grep "flutter_${FLUTTER_VER}_aarch64.tar.xz" "${FLUTTER_ARCHIVE}.sums" | awk '{print $1}' | head -n1 || true)"
-        if [ -n "$expected" ]; then
-            printf '%s  %s\n' "$expected" "$FLUTTER_ARCHIVE" | sha256sum -c - >/dev/null || die "SHA-256 mismatch for Flutter"
-            ok "SHA-256 verified"
-        fi
-        rm -f "${FLUTTER_ARCHIVE}.sums"
-    fi
+    download_and_verify "$FLUTTER_URL" "$FLUTTER_ARCHIVE" "${FLUTTER_URL}.sha256"
 
     log "Extracting Flutter SDK..."
     rm -rf "$FLUTTER_DIR"

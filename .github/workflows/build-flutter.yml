@@ -82,15 +82,17 @@ jobs:
             --arch arm64 \
             --work-dir "$RUNNER_TEMP/flutter-build" \
             --output-dir dist
-          sha256sum dist/*.tar.xz > dist/SHA256SUMS
+          ASSET="flutter-${{ needs.resolve.outputs.version }}-aarch64.tar.xz"
+          mv "dist/flutter_${{ needs.resolve.outputs.version }}_aarch64.tar.xz" "dist/$ASSET"
+          (cd dist && sha256sum "$ASSET" > "${ASSET}.sha256")
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
-          name: Flutter ${{ needs.resolve.outputs.version }} (aarch64)
+          name: Flutter ${{ needs.resolve.outputs.version }}
           prerelease: ${{ contains(needs.resolve.outputs.version, '-') }}
           files: |
-            flutter/dist/*.tar.xz
-            flutter/dist/SHA256SUMS
+            flutter/dist/flutter-${{ needs.resolve.outputs.version }}-aarch64.tar.xz
+            flutter/dist/flutter-${{ needs.resolve.outputs.version }}-aarch64.tar.xz.sha256
           fail_on_unmatched_files: true
