@@ -30,7 +30,7 @@ BUILD="${BUILD:-$ROOTDIR/build}"      # scratch for tool source trees (NOT the c
 
 NDK_NAME="android-ndk-r${NDK_VERSION}${NDK_REVISION}"
 NDK_TAG="ndk-r${NDK_VERSION}${NDK_REVISION}"
-if [ "$PLATFORM" = windows ]; then MAKE_VERSION=4.4.1; else MAKE_VERSION=4.4; fi
+MAKE_VERSION=4.4
 LLVM_PKG="${LLVM_PKG:-bolt+clang+clang-tools-extra+lld+polly}"
 SHADERC_BASE="https://android.googlesource.com/platform/external/shaderc"
 NDK_SRC_BASE="https://android.googlesource.com/platform/ndk"
@@ -270,149 +270,28 @@ patch_sysroot_arc4random() {
   log "arc4random.o patched in $n libc.a"
 }
 
-# --- toolchain selection (mirrors build.sh's case "$PLATFORM") -------------
-# Link mimalloc into every executable in place of libc's malloc. musl's takes a
-# global lock, the BSDs' are slow under threads.
-link_mimalloc() {
-  [ "${TARGET%%-*}" = sparc64 ] && return
-  local mi="$BUILD/mimalloc-2.2.4"
-  [ -f "$mi/src/static.c" ] || fetch_unpack https://github.com/microsoft/mimalloc/archive/refs/tags/v2.2.4.tar.gz "$BUILD/mimalloc.tar.gz" "$BUILD"
-  local tls=local-exec
-  case "$CROSS_LDFLAGS" in *-static\ *|*-static) ;; *) tls="initial-exec -fPIC" ;; esac
-  "$CROSS_CC" $CROSS_CFLAGS -O2 -DNDEBUG -DMI_MALLOC_OVERRIDE -Wno-date-time -ftls-model=$tls -I"$mi/include" -c "$mi/src/static.c" -o "$BUILD/mimalloc.o"
-  CROSS_LDFLAGS="$CROSS_LDFLAGS $BUILD/mimalloc.o"
-}
-
 setup_toolchain() {
   CROSS_CFLAGS="-fno-sanitize=undefined"; CROSS_LDFLAGS=""; SYSTEM_NAME=Linux
   BIONIC_EXE_LDFLAGS=""
   case "$PLATFORM" in
     bionic)
-      API="${ANDROID_PLATFORM:-24}"; [ "$TARGET" = riscv64-linux-android ] && API=35
+      API="${ANDROID_PLATFORM:-24}"
       TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
       CROSS_CC="$TC/bin/${TARGET}${API}-clang"; CROSS_CXX="${CROSS_CC}++"
       CROSS_LD="$TC/bin/ld"; CROSS_AR="$TC/bin/llvm-ar"; CROSS_RANLIB="$TC/bin/llvm-ranlib"
       CROSS_STRIP="$TC/bin/llvm-strip"; CROSS_OBJCOPY="$TC/bin/llvm-objcopy"
-      # r20/r21 lack some of these; the LLVM multi-tools act by argv[0].
-      mkdir -p "$BUILD/bin"
-      [ -x "$CROSS_RANLIB" ] || { ln -sf "$TC/bin/llvm-ar" "$BUILD/bin/llvm-ranlib"; CROSS_RANLIB="$BUILD/bin/llvm-ranlib"; }
-      [ -x "$CROSS_STRIP" ] || { ln -sf "$TC/bin/llvm-objcopy" "$BUILD/bin/llvm-strip"; CROSS_STRIP="$BUILD/bin/llvm-strip"; }
-      [ -x "$CROSS_LD" ] || CROSS_LD="$TC/bin/ld.lld"
       NDK_HOST=linux-x86_64
       CROSS_LDFLAGS="-static -Wl,-z,max-page-size=16384"
-      # Pre-4.14 kernels reject MADV_WIPEONFORK with EINVAL, and newer bionic's
-      # arc4random aborts on that ("arc4random data MADV_WIPEONFORK failed").
-      # Wrap madvise in every static executable to emulate it (see the .c).
       mkdir -p "$BUILD"
       "$CROSS_CC" -O2 -fPIC -c "$ROOT/patches/bionic/wipeonfork_compat.c" -o "$BUILD/bionic_wipeonfork_compat.o"
       BIONIC_EXE_LDFLAGS="$BUILD/bionic_wipeonfork_compat.o -Wl,--wrap=madvise"
-      # arm/arm64 executables need an 8-word-aligned PT_TLS to clear bionic's TCB
-      # slots, or startup aborts with "executable's TLS segment is underaligned".
-      # crtbegin only supplies that from API 29 (older official NDKs, e.g. r25,
-      # left it at 8 bytes), so link our own copy in. No-op elsewhere.
       "$CROSS_CC" -c "$ROOT/patches/bionic/tls_align.S" -o "$BUILD/bionic_tls_align.o"
       BIONIC_EXE_LDFLAGS="$BIONIC_EXE_LDFLAGS $BUILD/bionic_tls_align.o"
-      # r21 defaults to GNU ld on some arches; use lld like r22+. Not on r20
-      # (lld 8 emits broken SHN_XINDEX symbols), nor for armv7 where lld lacks
-      # --fix-cortex-a8 (r21 itself), which clang passes there.
-      if [ "$NDK_VERSION" = 21 ]; then
-        case "$TARGET" in
-          arm*) "$TC/bin/ld.lld" --help 2>/dev/null | grep -q fix-cortex-a8 \
-                  && BIONIC_EXE_LDFLAGS="-fuse-ld=lld $BIONIC_EXE_LDFLAGS" ;;
-          *)    BIONIC_EXE_LDFLAGS="-fuse-ld=lld $BIONIC_EXE_LDFLAGS" ;;
-        esac
-      fi
-      ;;
-    linux)
-      TC=/opt/zig-as-llvm; export ZIG_TARGET="$TARGET"
-      # ppc64le glibc: clang's IEEE-128 long double makes libc++ call
-      # glibc's __*ieee128 printf entries, which arrived in 2.32.
-      case "$TARGET" in powerpc64le-*-gnu*) export ZIG_TARGET="$TARGET.2.32" ;; esac
-      # overlay the musl libc source fixes onto zig's bundled musl (lib is a+w)
-      [ -d "$ROOT/patches/musl/zig" ] && cp -R "$ROOT/patches/musl/zig/." /opt/zig/ || true
-      # hexagon: in a static executable, thread-locals compiled with a dynamic
-      # TLS model crash, and zig builds libc++abi as PIC. Its exception state
-      # (__cxa_get_globals) is one, so every throw, std::uncaught_exceptions()
-      # and std::cerr write (unitbuf) died -- glslc segfaulted on every compile.
-      # Give libc++abi's thread-locals the initial-exec model there, which is
-      # what a static link resolves them to. (Same fix as android-sdk-custom.)
-      local f
-      for f in /opt/zig/lib/libcxxabi/src/cxa_exception_storage.cpp /opt/zig/lib/libcxxabi/src/cxa_thread_atexit.cpp; do
-        [ -f "$f" ] && ! grep -q _NDK_TLS_IE "$f" || continue
-        sed -i -e 's/^\(\s*\)static thread_local __cxa_eh_globals eh_globals;/\1_NDK_TLS_IE static thread_local __cxa_eh_globals eh_globals;/' \
-               -e 's/^\(\s*\)__thread \(DtorList\* dtors = nullptr;\|bool dtors_alive = false;\)/\1_NDK_TLS_IE __thread \2/' \
-               -e '0,/^#include/s//#if defined(__hexagon__)\n#define _NDK_TLS_IE __attribute__((tls_model("initial-exec")))\n#else\n#define _NDK_TLS_IE\n#endif\n#include/' "$f"
-      done
-      CROSS_CC="$TC/bin/cc"; CROSS_CXX="$TC/bin/c++"; CROSS_LD="$TC/bin/ld"; CROSS_AR="$TC/bin/ar"
-      CROSS_RANLIB="$TC/bin/ranlib"; CROSS_STRIP="$TC/bin/strip"; CROSS_OBJCOPY="$TC/bin/objcopy"
-      NDK_HOST=linux-x86_64
-      case "$TARGET" in
-        *musl*) CROSS_CFLAGS="-static -fno-sanitize=undefined"; CROSS_LDFLAGS="-static" ;;
-        *)      CROSS_LDFLAGS="-static-libstdc++ -static-libgcc" ;;
-      esac
-      link_mimalloc
-      ;;
-    bsd)
-      TC=/opt/zig-as-llvm; export ZIG_TARGET="$TARGET"
-      # ppc64le glibc: clang's IEEE-128 long double makes libc++ call
-      # glibc's __*ieee128 printf entries, which arrived in 2.32.
-      case "$TARGET" in powerpc64le-*-gnu*) export ZIG_TARGET="$TARGET.2.32" ;; esac
-      CROSS_CC="$TC/bin/cc"; CROSS_CXX="$TC/bin/c++"; CROSS_LD="$TC/bin/ld"; CROSS_AR="$TC/bin/ar"
-      CROSS_RANLIB="$TC/bin/ranlib"; CROSS_STRIP="$TC/bin/strip"; CROSS_OBJCOPY="$TC/bin/objcopy"
-      NDK_HOST=linux-x86_64; SYSTEM_NAME="$(bsd_system_name)"
-      link_mimalloc
-      ;;
-    macos)
-      # Darwin host tools use osxcross (cctools + clang wrappers); zig segfaults
-      # on macOS targets. Wrappers carry the SDK sysroot.
-      TC=/opt/osxcross
-      # osxcross bin on PATH so clang finds the cctools linker (<triple>-ld) for
-      # every link, including CMake's compiler probes.
-      export PATH="$TC/bin:$PATH"
-      case "$TARGET" in
-        arm64e-*)          ARCH=arm64e ;;   # distinct PAC ABI, not arm64
-        aarch64-*|arm64-*) ARCH=arm64 ;;
-        x86_64h-*)         ARCH=x86_64h ;;  # Haswell+ x86_64 slice (same ABI)
-        x86_64-*)          ARCH=x86_64 ;;
-        *) echo "Unsupported macOS arch in TARGET='$TARGET'" >&2; exit 1 ;;
-      esac
-      # wrapper names carry the SDK's darwin version; glob it rather than pin.
-      CCWRAP="$(ls "$TC/bin/${ARCH}-apple-darwin"*-clang 2>/dev/null | head -n1 || true)"
-      [ -n "$CCWRAP" ] || { echo "osxcross clang wrapper for $ARCH not found in $TC/bin" >&2; exit 1; }
-      HOST="$(basename "${CCWRAP%-clang}")"
-      CROSS_CC="$TC/bin/${HOST}-clang"; CROSS_CXX="$TC/bin/${HOST}-clang++"
-      CROSS_AR="$TC/bin/${HOST}-ar"; CROSS_RANLIB="$TC/bin/${HOST}-ranlib"
-      CROSS_STRIP="$TC/bin/${HOST}-strip"; CROSS_LD="$TC/bin/${HOST}-ld"
-      CROSS_OBJCOPY=""                  # cctools ships no objcopy; unused here
-      NDK_HOST=linux-x86_64; SYSTEM_NAME=Darwin
-      # shaderc calls a bare `libtool -static -o`; shim the cctools libtool onto
-      # PATH so it wins over host GNU libtool (which can't merge archives).
-      LIBTOOLBIN="$(ls "$TC/bin/${ARCH}-apple-darwin"*-libtool 2>/dev/null | head -n1 || true)"
-      if [ -n "$LIBTOOLBIN" ]; then
-        mkdir -p "$BUILD/.macos-shims"
-        ln -sf "$LIBTOOLBIN" "$BUILD/.macos-shims/libtool"
-        export PATH="$BUILD/.macos-shims:$PATH"
-      fi
-      ;;
-    windows)
-      TC=/opt/llvm-mingw
-      CROSS_CC="$TC/bin/${TARGET}-clang"; CROSS_CXX="$TC/bin/${TARGET}-clang++"; CROSS_LD="$TC/bin/${TARGET}-ld"
-      CROSS_AR="$TC/bin/${TARGET}-ar"; CROSS_RANLIB="$TC/bin/${TARGET}-ranlib"
-      CROSS_STRIP="$TC/bin/${TARGET}-strip"; CROSS_OBJCOPY="$TC/bin/${TARGET}-objcopy"
-      NDK_HOST=windows-x86_64; SYSTEM_NAME=Windows
       ;;
     *) echo "Unknown PLATFORM='$PLATFORM'" >&2; exit 1 ;;
   esac
   NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$NDK_HOST"
-
-  # Extra cmake (shaderc) flags: env-supplied plus Darwin SDK/arch/deployment
-  # pins so CMake doesn't probe a host Xcode. Other platforms need none.
   EXTRA_CMAKE_FLAGS=(${EXTRA_CMAKE_FLAGS:-})
-  if [ "$SYSTEM_NAME" = Darwin ]; then
-    SDKROOT="$(ls -d "$TC/SDK/MacOSX"*.sdk 2>/dev/null | head -n1 || true)"
-    [ -n "$SDKROOT" ] && EXTRA_CMAKE_FLAGS+=(-DCMAKE_OSX_SYSROOT="$SDKROOT")
-    EXTRA_CMAKE_FLAGS+=(-DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0)
-  fi
 }
 
 # --- GNU Make ---------------------------------------------------------------
@@ -636,7 +515,6 @@ build_shaderc() {
     sed -i '/^elseif(UNIX)$/,/^[[:space:]]*endif()$/d' "$SH/third_party/glslang/StandAlone/CMakeLists.txt"
   fi
   # glslang compiles SPIRV/doc.cpp into both libSPIRV and libSPVRemapper.
-  # Zig's Elf2 linker loads every archive member,
   # so spirv-remap ends up with two definitions of spv::SourceString.
   # Keep doc.cpp only in SPIRV and make SPVRemapper depend on it; this is the CMake
   # part of upstream glslang 33585c87.
@@ -726,7 +604,6 @@ build_shaderc() {
 # here is found automatically -- PKG_CONFIG=/bin/false (see build_python) keeps
 # the host's copies out of a cross build -- so each is wired up explicitly.
 #
-# Not attempted: nis. zig ships rpcsvc/yp_prot.h only for freebsd and netbsd,
 # never for glibc or musl, so there is no header to build it against.
 PYDEPS="$BUILD/pydeps"
 build_pydeps() {
@@ -797,15 +674,12 @@ build_pydeps() {
       *)      ffi_host="$ffi_cpu-${TARGET#*-}" ;;
     esac
     local ffi_cf="$dcf" ffi_args=()
-    # zig (linux/bsd): the wrapper adds -c to configure's `cc -Werror -S`
     # hidden-visibility probe, which then fails, so the assembly exports its
     # internal symbols and _ctypes.so cannot link them (R_386_PC32 against
-    # __x86.get_pc_thunk.bx, R_390_PC32DBL, ...). Every zig target has it.
     case "$PLATFORM" in linux|bsd) ffi_args+=( libffi_cv_hidden_visibility_attribute=yes ) ;; esac
     # linux: the shared _ctypes.so links this archive in, so it must be PIC
     # (mips and bsd already are, see dcf).
     if [ "$PLATFORM" = linux ]; then case "$ffi_cf" in -fPIC*) ;; *) ffi_cf="-fPIC $ffi_cf" ;; esac; fi
-    # NetBSD mips: its cacheflush() is missing from zig's libc stubs; the
     # builtin goes through compiler-rt, which issues sysarch() itself.
     case "$TARGET" in mips*-netbsd-*) ffi_cf="$ffi_cf -DUSE__BUILTIN___CLEAR_CACHE=1" ;; esac
     ( cd "$BUILD"
@@ -878,11 +752,6 @@ build_python() {
         echo "python: configure cross-build edits did not apply" >&2; exit 1
       fi ;;
     esac
-    # OpenBSD: thread_pthread.h calls getthrid() under #ifdef __OpenBSD__ (not a
-    # HAVE_ knob); zig's headers don't declare it, so inject a forward decl.
-    if [ "$SYSTEM_NAME" = OpenBSD ]; then
-      sed -i 's|#elif defined(__OpenBSD__)|#elif defined(__OpenBSD__)\n    extern pid_t getthrid(void); /* not in zig cross headers */|' Python/thread_pthread.h
-    fi
     # bionic: configure sets HAVE_SEM_CLOCKWAIT but bionic only ships
     # sem_clockwait from API 30. Supply an implementation for API < 30 by
     # including it into thread_pthread.h (its only user). It goes here, not via a
@@ -974,7 +843,6 @@ EOF
     # _DARWIN_C_SOURCE; mkfifoat/mknodat pull in compiler-rt availability checks.
     # Host tools need none, so disable all three.
     [ "$PLATFORM" = macos ] && printf 'ac_cv_func_sendfile=no\nac_cv_func_mkfifoat=no\nac_cv_func_mknodat=no\n' >> config.site
-    # OpenBSD: configure link tests pass (zig's libc is musl-derived) but these
     # are wrong/absent on OpenBSD, so force CPython's fallbacks: memrchr (not
     # declared), sendfile (BSD ABI), getrandom (use getentropy), posix_fadvise/
     # posix_fallocate (absent).
@@ -987,7 +855,6 @@ EOF
     # r20 bionic links with GNU ld: -static with -export-dynamic gets a glibc PT_INTERP
     [ "$PLATFORM" = bionic ] && [ "$NDK_VERSION" = 20 ] && echo 'LINKFORSHARED=" "' >> config.site
     # NetBSD: memfd_create is Linux-only, and dup3 is exported as __dup3100 which
-    # zig's libc stubs lack; both break the interpreter link. Use the fallbacks.
     if [ "$SYSTEM_NAME" = NetBSD ]; then
       printf 'ac_cv_func_memfd_create=no\nac_cv_func_dup3=no\n' >> config.site
     fi
@@ -995,12 +862,10 @@ EOF
     # force MODULE_BUILDTYPE=static and point MODULES_SETUP_STDLIB at Setup.stdlib
     # (as the wasm path does) so setup.py builds nothing shared. Needed when the
     # interpreter is a static executable with no working dlopen at runtime:
-    #  - linux/musl: zig's musl is static-only.
     #  - bionic:     host tools are linked -static.
     force_static_modules=no
     [ "$PLATFORM" = bionic ] && force_static_modules=yes
     case "$TARGET" in *musl*) [ "$PLATFORM" = linux ] && force_static_modules=yes ;; esac
-    # sparc64: zig's own linker (lld cannot link it) emits extension .so files that crash on dlopen
     case "$TARGET" in sparc64-*) force_static_modules=yes ;; esac
     if [ "$force_static_modules" = yes ]; then
       sed -i '/^case \$host_cpu in #(/,/^esac$/c\
@@ -1028,19 +893,6 @@ MODULE_BUILDTYPE=static
       grep -q 'NDK: static interpreter, no dlopen()' Lib/ctypes/__init__.py \
         || { echo "ctypes: pythonapi = PyDLL(None) not found" >&2; exit 1; }
     fi
-    # linux/bsd (zig): neuter setup.py's add_cross_compiling_paths() and
-    # add_multiarch_paths(). Their `$(CC) -E -v` / `$(CC) -print-multiarch`
-    # probes leak the host's /usr/include (and /usr/include/<multiarch>) into
-    # the cross build, breaking every extension. The multiarch one only bites
-    # when the target's multiarch dir exists on the runner, i.e. x86_64-linux-gnu.
-    # zig resolves its own sysroot internally, so drop both. macos/mingw report
-    # correct sysroots and keep them.
-    case "$PLATFORM" in
-      linux|bsd) sed -i 's/^\( *\)def \(add_cross_compiling_paths\|add_multiarch_paths\)(self):/\1def \2(self):\n\1    return  # NDK: zig embeds its sysroot; host \/usr\/include must not leak in/' setup.py
-                 [ "$(grep -c 'host /usr/include must not leak in' setup.py)" = 2 ] \
-                   || { echo "setup.py: path probes not neutered" >&2; exit 1; } ;;
-    esac
-
     # PKG_CONFIG=/bin/false: host pkg-config reports x86_64-linux libs and would
     # wrongly enable modules (zlib/_lzma/_uuid/...) the cross sysroot lacks.
     local args=( --prefix="$PWD/build" --build=x86_64-linux-gnu --host="$TARGET"
@@ -1223,7 +1075,6 @@ build_python2() {
     local force_static_modules=no
     [ "$PLATFORM" = bionic ] && force_static_modules=yes
     case "$TARGET" in *musl*) [ "$PLATFORM" = linux ] && force_static_modules=yes ;; esac
-    # sparc64: zig's own linker (lld cannot link it) emits extension .so files that crash on dlopen
     case "$TARGET" in sparc64-*) force_static_modules=yes ;; esac
     if [ "$force_static_modules" = yes ]; then
       {
@@ -1859,17 +1710,8 @@ HOST_ARCH=x86_64' "$(ndk_host_sh)"
 archive() {
   local parent base out
   parent="$(dirname "$NDK")"; base="$(basename "$NDK")"
-  # Ad-hoc (re)sign what strip broke; Apple Silicon kills unsigned binaries.
-  if [ "$PLATFORM" = macos ]; then
-    "$ROOT/scripts/macos-sign.sh" "$NDK"
-  fi
-  if [ "$PLATFORM" = windows ]; then
-    out="$ROOTDIR/${NDK_NAME}-${TARGET}.7z"
-    ( cd "$parent" && 7z a -snl -t7z -mx=9 -m0=LZMA2 -md=256m -mfb=273 -mtc=on -mmt=on "$out" "$base" )
-  else
-    out="$ROOTDIR/${NDK_NAME}-${TARGET}.tar.xz"
-    ( cd "$parent" && tar -cf - "$base" | xz -T0 -9e --lzma2=dict=256MiB > "$out" )
-  fi
+  out="$ROOTDIR/${NDK_NAME}-${TARGET}.tar.xz"
+  ( cd "$parent" && tar -cf - "$base" | xz -T0 -9e --lzma2=dict=256MiB > "$out" )
   log "Archive -> $out"
 }
 

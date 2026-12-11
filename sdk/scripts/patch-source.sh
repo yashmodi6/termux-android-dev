@@ -144,7 +144,6 @@ patch -p1 -N -s -r - --no-backup-if-mismatch -d src/selinux -i "$ROOTDIR/patches
 log "Applying source fixups${TARGET:+ for $TARGET}"
 
 # --- toolchain / libc++ -----------------------------------------------------
-# fmtlib calls bare malloc()/free(); zig 0.17's libc++ doesn't leak the C names,
 # so pull in <stdlib.h>.
 sed -i '/#define FMT_FORMAT_H_/a #include <stdlib.h>' src/fmtlib/include/fmt/format.h
 # fmt 6 (platform-tools 30.0.3 and older): the deprecated u8string_view sizes a
@@ -929,7 +928,6 @@ sed -i 's/^#elif !defined(alloca)$/#elif defined(__FreeBSD__) || defined(__NetBS
   src/abseil-cpp/absl/debugging/stacktrace.cc
 
 # libbase properties.cpp (older releases): prop_info_cmp's operator()s are not
-# const, and newer libc++ (zig's) calls the comparator through a const object.
 # Upstream made them const later.
 sed -i -E 's/^(  bool operator\(\)\((const prop_info& lhs|std::string_view lhs), [^)]*\)) \{/\1 const {/' \
   $LIBBASE/properties.cpp
@@ -1020,7 +1018,6 @@ sed -i -e 's/(defined(__aarch64__) || defined(__riscv) || defined(__APPLE__))$/(
   src/art/libartbase/base/mem_map.h
 
 # androidfw CursorWindow: its Parcel (libbinder) half is compiled on every
-# linux host but used by no SDK tool; lld drops it with --gc-sections. zig's own
 # ELF linker (sparc64, which lld cannot link) does not, and fails on the
 # undefined Parcel symbols. Leave it out of the tools build.
 # Newer releases wrap that half in #ifdef __linux__; older ones (34.0.0 and
@@ -1035,14 +1032,12 @@ if [ -f "$f" ]; then
 fi
 
 # ART fd_file.h uses std::vector but gets <vector> only by way of other
-# headers, which newer libc++ (zig 0.18) no longer pulls in.
 f=src/art/libartbase/base/unix_file/fd_file.h
 if [ -f "$f" ] && grep -q 'std::vector' "$f" && ! grep -q '^#include <vector>' "$f"; then
   sed -i '0,/^#include /s//#include <vector>\n&/' "$f"
 fi
 
 # protobuf weak descriptor defaults iterate a custom section through the
-# linker's __start_/__stop_pb_defaults symbols, which zig's own ELF linker
 # (sparc64) does not provide. Only protoc's --descriptor_implicit_weak_messages
 # needs them; keep sparc on the plain path.
 f=src/protobuf/src/google/protobuf/port_def.inc
@@ -1050,7 +1045,6 @@ f=src/protobuf/src/google/protobuf/port_def.inc
 
 # adb: sysdeps/env.cpp is built into both libadb_host (via libadb_srcs) and
 # libadb_sysdeps, and adb/fastdeploy link both. lld only takes the first copy;
-# zig's Elf2 (sparc64) loads every archive member and fails on the duplicate
 # definitions. Build it once: libadb_host takes it from libadb_sysdeps.
 # Applied for Elf2 targets only, so lld targets keep their link lines.
 case "$TARGET" in sparc64-*) dedup_elf2=1 ;; *) dedup_elf2= ;; esac
@@ -1108,7 +1102,6 @@ PYEOF
 fi
 
 # aapt2 BigBuffer.h (34.0.x and older) uses std::back_inserter without
-# <iterator>, which newer libc++ (zig 0.18) no longer pulls in.
 f=src/base/tools/aapt2/util/BigBuffer.h
 if [ -f "$f" ] && grep -q 'std::back_inserter' "$f" && ! grep -q '^#include <iterator>' "$f"; then
   sed -i '0,/^#include /s//#include <iterator>\n&/' "$f"
@@ -1330,7 +1323,6 @@ if [ -f "$f" ] && ! grep -q ART_STATIC_LIBARTBASE "$f"; then
 fi
 
 # Older libcutils declares and defines its own gettid() unless glibc is 2.32+.
-# glibc has had one since 2.30, and zig's glibc headers declare it (noexcept)
 # whatever the target version. So leave it to glibc from 2.30, and below that
 # match the header's declaration; the definition still supplies the symbol.
 if [ -f src/core/libcutils/threads.cpp ]; then

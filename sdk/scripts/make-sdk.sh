@@ -65,14 +65,8 @@ fetch_unpack() {
 
 [ -d "$BUILT_BIN" ] || { echo "built binaries not found at $BUILT_BIN" >&2; exit 1; }
 
-# REPO_OS_OVERRIDE makes sdkmanager fetch a specific OS's packages so each
-# platform gets the matching SDK to splice into. bionic/BSD reuse the Linux SDK.
-# PT_OS: how Google's platform-tools zips name the OS (win from 35.0.1 on).
-case "$PLATFORM" in
-  windows) REPO_OS_OVERRIDE=windows; PT_OS="win windows" ;;
-  macos)   REPO_OS_OVERRIDE=macosx;  PT_OS=darwin ;;
-  *)       REPO_OS_OVERRIDE=linux;   PT_OS=linux ;;
-esac
+REPO_OS_OVERRIDE=linux
+PT_OS=linux
 export REPO_OS_OVERRIDE
 
 # The platform-tools revision the sources declare: what adb/fastboot --version
@@ -82,15 +76,7 @@ if [ -z "$PLATFORM_TOOLS_VERSION" ] && [ -f "$PT_TEMPLATE" ]; then
   PLATFORM_TOOLS_VERSION="$(sed -n 's/^Pkg\.Revision=//p' "$PT_TEMPLATE" | tr -d '\r')"
 fi
 
-# sdkmanager runs on the linux cmdline-tools, but the copy we *ship* must match
-# $PLATFORM. Derive that zip from CMDLINE_TOOLS_URL; SHIP_CMDLINE_TOOLS_URL pins
-# a different build.
-case "$PLATFORM" in
-  windows) CMDLINE_TOOLS_OS=win ;;
-  macos)   CMDLINE_TOOLS_OS=mac ;;
-  *)       CMDLINE_TOOLS_OS=linux ;;
-esac
-SHIP_CMDLINE_TOOLS_URL="${SHIP_CMDLINE_TOOLS_URL:-${CMDLINE_TOOLS_URL/commandlinetools-linux-/commandlinetools-$CMDLINE_TOOLS_OS-}}"
+SHIP_CMDLINE_TOOLS_URL="${SHIP_CMDLINE_TOOLS_URL:-$CMDLINE_TOOLS_URL}"
 
 # --- fetch the official SDK (build-tools + platform-tools) -------------------
 HOST_SDK="$ROOTDIR/android-sdk"
@@ -170,24 +156,14 @@ done
 # that they exist, so they stay.
 rm -rf "$BT/lib64" "$HOST_SDK/platform-tools/lib64" "$BT/lld-bin"
 
-# --- drop now-useless DLLs (windows base) -----------------------------------
-# AdbWin*Api (linked into adb/fastboot), libwinpthread-1 (static), RenderScript.
-rm -f "$HOST_SDK/platform-tools/AdbWinApi.dll" "$HOST_SDK/platform-tools/AdbWinUsbApi.dll"
-rm -f "$BT/libbcc.dll" "$BT/libbcinfo.dll" "$BT/libclang_android.dll" "$BT/libLLVM_android.dll"
-find "$HOST_SDK" -name 'libwinpthread-1.dll' -delete 2>/dev/null || true
-
 # --- official binaries we did not rebuild -----------------------------------
-# Anything native still at the top of either package is Google's own build
-# (x86-64, and missing the lib64 pruned above), so it would not run on most
-# targets. Ship ours or nothing, and say so.
-# build-tools: AGP checks that every tool it knows of is present (BuildToolInfo)
-# and otherwise reports the build-tools as corrupted, so leave a text
-# placeholder in place, as Google did for the retired *-ld linkers.
-# platform-tools: nothing checks, so drop.
+# Anything native still at the top of either package is Google's own x86-64
+# build; ship ours or nothing. AGP checks BuildToolInfo for build-tools, so
+# leave a text placeholder there.
 drop_unreplaced() {
   find "$1" -maxdepth 1 -type f | while IFS= read -r file; do
     [ -f "$BUILT_BIN/$(basename "$file")" ] && continue
-    if file "$file" | grep -qE 'ELF|Mach-O|PE32'; then
+    if file "$file" | grep -qE 'ELF'; then
       if [ "${2:-}" = placeholder ]; then
         echo "Replacing $(basename "$file") with a placeholder: official build, not rebuilt for $TARGET"
         printf '%s\n' "This placeholder substitutes for an official $(basename "$file") that was not rebuilt for $TARGET." \
@@ -201,53 +177,19 @@ drop_unreplaced() {
 }
 drop_unreplaced "$BT" placeholder
 drop_unreplaced "$HOST_SDK/platform-tools"
-# lld is a shell wrapper around the lld-bin pruned above.
-if [ -f "$BT/lld" ] && ! file "$BT/lld" | grep -qE 'ELF|Mach-O|PE32' && grep -q 'lld-bin/lld' "$BT/lld"; then
+if [ -f "$BT/lld" ] && ! file "$BT/lld" | grep -qE 'ELF' && grep -q 'lld-bin/lld' "$BT/lld"; then
   echo "Replacing lld with a placeholder: wraps lld-bin, not rebuilt for $TARGET"
   printf '%s\n' "This placeholder substitutes for an official lld that was not rebuilt for $TARGET." \
     "It keeps Android Gradle Plugin's build-tools integrity check passing; the tool itself is unavailable." > "$BT/lld"
 fi
 
-# --- windows: every DLL a binary imports must be Windows' own or shipped ----
-# The tools are meant to need no mingw runtime DLLs (libc++, libunwind,
-# winpthread are linked statically); one that slips through as an import makes
-# the .exe fail to start, so stop the build instead of shipping it.
-if [ "$PLATFORM" = windows ]; then
-  objdump=/opt/llvm-mingw/bin/llvm-objdump
-  # llvm-objdump fails on some files in the package; under pipefail that
-  # failed the whole check silently whenever such a file was listed last
-  # (which made 64-bit Windows packaging fail at random). Name it, go on.
-  missing=$(find "$HOST_SDK" -type f \( -iname '*.exe' -o -iname '*.dll' \) | while IFS= read -r bin; do
-    # placeholders (Google's *-ld.exe, ours above) are text, not PE
-    file "$bin" | grep -q PE32 || continue
-    if ! headers=$("$objdump" -p "$bin" 2>&1); then
-      echo "warning: llvm-objdump cannot read ${bin#"$HOST_SDK"/}: $(printf '%s\n' "$headers" | tail -n1)" >&2
-      continue
-    fi
-    printf '%s\n' "$headers" | awk '/DLL Name:/ {print tolower($3)}' | while read -r dll; do
-      case $dll in
-        api-ms-win-*|ext-ms-*|kernel32.dll|kernelbase.dll|ntdll.dll|ucrtbase.dll|msvcrt.dll|advapi32.dll|user32.dll|gdi32.dll|shell32.dll|ole32.dll|oleaut32.dll|ws2_32.dll|wsock32.dll|mswsock.dll|setupapi.dll|cfgmgr32.dll|winusb.dll|userenv.dll|iphlpapi.dll|bcrypt.dll|bcryptprimitives.dll|crypt32.dll|secur32.dll|shlwapi.dll|psapi.dll|dbghelp.dll|imagehlp.dll|version.dll|wlanapi.dll|dnsapi.dll|rpcrt4.dll|netapi32.dll|powrprof.dll|winmm.dll|comdlg32.dll|normaliz.dll|synchronization.dll|uuid.dll|windowscodecs.dll|opengl32.dll) ;;
-        *) find "$(dirname "$bin")" -maxdepth 1 -iname "$dll" | grep -q . || echo "$(basename "$bin") needs $dll" ;;
-      esac
-    done
-  done)
-  if [ -n "$missing" ]; then
-    echo "Windows binaries import DLLs the package does not ship:" >&2
-    echo "$missing" >&2
-    exit 1
-  fi
-fi
-
 # --- convert the bash launcher scripts to POSIX sh --------------------------
-# Unix-host SDKs ship bash launchers; windows ships .bat, so skip there.
-if [ "$PLATFORM" != windows ]; then
-  sed -i -e '1s|^#!.*bash|#!/bin/sh|' \
-         -e 's/^declare -a javaOpts=()/javaOpts=""/' \
-         -e 's/javaOpts+=("-\${opt}")/javaOpts="\$javaOpts -\${opt}"/' \
-         -e 's/javaOpts+=("\${defaultMx}")/javaOpts="\$javaOpts \${defaultMx}"/' \
-         -e 's|"\${javaOpts\[@\]}"|$javaOpts|' "$BT/d8"
-  sed -i '1s|^#!.*bash|#!/bin/sh|' "$BT/apksigner"
-fi
+sed -i -e '1s|^#!.*bash|#!/bin/sh|' \
+       -e 's/^declare -a javaOpts=()/javaOpts=""/' \
+       -e 's/javaOpts+=("-\${opt}")/javaOpts="\$javaOpts -\${opt}"/' \
+       -e 's/javaOpts+=("\${defaultMx}")/javaOpts="\$javaOpts \${defaultMx}"/' \
+       -e 's|"\${javaOpts\[@\]}"|$javaOpts|' "$BT/d8"
+sed -i '1s|^#!.*bash|#!/bin/sh|' "$BT/apksigner"
 
 # --- swap linux build scaffolding for OS-matching cmdline-tools -------------
 # Replace the linux cmdline-tools we drove sdkmanager with by the $PLATFORM copy,
@@ -266,21 +208,8 @@ if [ -d "$HOST_SDK/cmdline-tools/bin" ]; then
   mv "$HOST_SDK/cmdline-tools.l" "$HOST_SDK/cmdline-tools/latest"
 fi
 
-# --- archive ----------------------------------------------------------------
-# Ad-hoc (re)sign what strip broke; Apple Silicon kills unsigned binaries.
-if [ "$PLATFORM" = macos ]; then
-  "$(dirname -- "$0")/macos-sign.sh" "$ROOTDIR/android-sdk"
-fi
 mkdir -p "$DEST"
-if [ "$PLATFORM" = windows ]; then
-  ARCHIVE="$DEST/android-sdk-$TARGET.7z"
-  log "Archiving -> $ARCHIVE"
-  rm -f "$ARCHIVE"
-  ( cd "$ROOTDIR"
-    7z a -snl -t7z -mx=9 -m0=LZMA2 -md=256m -mfb=273 -mtc=on -mmt=on "$ARCHIVE" android-sdk >/dev/null )
-else
-  ARCHIVE="$DEST/android-sdk-$TARGET.tar.xz"
-  log "Archiving -> $ARCHIVE"
-  tar -cf - -C "$ROOTDIR" android-sdk | xz -T0 -9e --lzma2=dict=256MiB > "$ARCHIVE"
-fi
+ARCHIVE="$DEST/android-sdk-$TARGET.tar.xz"
+log "Archiving -> $ARCHIVE"
+tar -cf - -C "$ROOTDIR" android-sdk | xz -T0 -9e --lzma2=dict=256MiB > "$ARCHIVE"
 log "Done -> $ARCHIVE"
