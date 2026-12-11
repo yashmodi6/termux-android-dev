@@ -1,6 +1,6 @@
 // Global Gradle init script for Termux (aarch64)
 // Installed at: ~/.gradle/init.d/termux-android.gradle
-// Automatically configures aapt2FromMavenOverride, buildToolsVersion, ndkVersion, and ndkPath.
+// Automatically configures buildToolsVersion, ndkVersion, and ndkPath.
 
 def prefix = System.getenv("PREFIX") ?: "/data/data/com.termux/files/usr"
 def sdkDir = new File("${prefix}/opt/android-sdk")
@@ -8,14 +8,12 @@ def buildToolsRoot = new File(sdkDir, "build-tools")
 def ndkDir = new File("${prefix}/opt/android-ndk")
 
 String latestBuildTools = null
-String aapt2Bin = null
 if (buildToolsRoot.isDirectory()) {
     def versions = buildToolsRoot.listFiles()
         ?.findAll { it.isDirectory() && new File(it, "aapt2").canExecute() }
         ?.sort { a, b -> b.name <=> a.name }
     if (versions && !versions.isEmpty()) {
         latestBuildTools = versions[0].name
-        aapt2Bin = new File(versions[0], "aapt2").absolutePath
     }
 }
 
@@ -31,10 +29,6 @@ if (ndkProps.isFile()) {
 }
 
 gradle.beforeProject { project ->
-    if (aapt2Bin && !project.hasProperty("android.aapt2FromMavenOverride")) {
-        project.extensions.extraProperties.set("android.aapt2FromMavenOverride", aapt2Bin)
-    }
-
     ["com.android.application", "com.android.library"].each { pluginId ->
         project.plugins.withId(pluginId) {
             def androidExt = project.extensions.findByName("android")
@@ -45,7 +39,9 @@ gradle.beforeProject { project ->
                 if (installedNdkVersion && androidExt.metaClass.hasProperty(androidExt, "ndkVersion")) {
                     androidExt.ndkVersion = installedNdkVersion
                 }
-                if (ndkDir.isDirectory() && androidExt.metaClass.hasProperty(androidExt, "ndkPath")) {
+                def localProps = project.rootProject.file("local.properties")
+                def hasNdkDir = localProps.isFile() && localProps.text.contains("ndk.dir=")
+                if (!hasNdkDir && ndkDir.isDirectory() && androidExt.metaClass.hasProperty(androidExt, "ndkPath")) {
                     androidExt.ndkPath = ndkDir.absolutePath
                 }
             }

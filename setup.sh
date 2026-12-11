@@ -243,8 +243,8 @@ if [ "$INSTALL_FLUTTER" = true ]; then
     fi
 fi
 
-# 5. Global Gradle init script (automatic aapt2FromMavenOverride)
-log "Installing global Gradle init script (~/.gradle/init.d/termux-android.gradle)..."
+# 5. Global Gradle configuration (~/.gradle/init.d & ~/.gradle/gradle.properties)
+log "Configuring Gradle globally..."
 mkdir -p "$HOME/.gradle/init.d"
 INIT_URL="https://raw.githubusercontent.com/${REPO}/main/gradle/termux-android.gradle"
 if [ -f "$(dirname "$0")/gradle/termux-android.gradle" ]; then
@@ -252,7 +252,14 @@ if [ -f "$(dirname "$0")/gradle/termux-android.gradle" ]; then
 else
     curl -fsSL "$INIT_URL" -o "$HOME/.gradle/init.d/termux-android.gradle"
 fi
-ok "Gradle init script installed"
+
+AAPT2_BIN="$(ls -d "$PREFIX/opt/android-sdk/build-tools"/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)"
+if [ -n "$AAPT2_BIN" ]; then
+    grep -v "^android\.aapt2FromMavenOverride=" "$HOME/.gradle/gradle.properties" > "$HOME/.gradle/gradle.properties.tmp" 2>/dev/null || true
+    echo "android.aapt2FromMavenOverride=$AAPT2_BIN" >> "$HOME/.gradle/gradle.properties.tmp"
+    mv "$HOME/.gradle/gradle.properties.tmp" "$HOME/.gradle/gradle.properties"
+fi
+ok "Gradle configured"
 
 echo
 echo -e "${BOLD}${GREEN}Setup complete!${RESET}"
