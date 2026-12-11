@@ -107,11 +107,11 @@ rm -f "$TMPDIR/flutter.tar.xz"
 ```
 
 ```bash
-printf '#!/data/data/com.termux/files/usr/bin/bash\nexec "/data/data/com.termux/files/usr/opt/flutter/bin/flutter" "$@"\n' > "$PREFIX/bin/flutter"
+ln -sf "$PREFIX/opt/flutter/bin/flutter" "$PREFIX/bin/flutter"
 ```
 
 ```bash
-chmod +x "$PREFIX/bin/flutter"
+ln -sf "$PREFIX/opt/flutter/bin/dart" "$PREFIX/bin/dart"
 ```
 
 ```bash
@@ -123,7 +123,7 @@ flutter config --android-sdk "$PREFIX/opt/android-sdk"
 ```
 
 ```bash
-yes | flutter doctor --android-licenses
+flutter doctor --android-licenses
 ```
 
 ## 6. Global Gradle `aapt2` Override
