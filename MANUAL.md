@@ -126,7 +126,7 @@ flutter config --android-sdk "$PREFIX/opt/android-sdk"
 flutter doctor --android-licenses
 ```
 
-## 6. Global Gradle `aapt2` Override
+## 6. Global Gradle Configuration
 
 ```bash
 mkdir -p "$HOME/.gradle/init.d"
@@ -134,6 +134,10 @@ mkdir -p "$HOME/.gradle/init.d"
 
 ```bash
 curl -fsSL "https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/gradle/termux-android.gradle" -o "$HOME/.gradle/init.d/termux-android.gradle"
+```
+
+```bash
+echo "android.aapt2FromMavenOverride=$(ls -d "$PREFIX/opt/android-sdk/build-tools"/*/aapt2 | sort -V | tail -n1)" >> "$HOME/.gradle/gradle.properties"
 ```
 
 ## 7. Sign & Install a Release APK
