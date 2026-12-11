@@ -23,6 +23,9 @@
 #ifndef POSIX_SPAWN_SETPGROUP
 #define POSIX_SPAWN_SETPGROUP 0x01
 #endif
+#ifndef POSIX_SPAWN_SETSIGDEF
+#define POSIX_SPAWN_SETSIGDEF 0x04
+#endif
 #ifndef POSIX_SPAWN_SETSIGMASK
 #define POSIX_SPAWN_SETSIGMASK 0x08
 #endif
@@ -31,6 +34,7 @@ struct __posix_spawnattr {
   short flags;
   pid_t pgroup;
   sigset_t sigmask;
+  sigset_t sigdefault;
 };
 
 enum { __FA_OPEN, __FA_CLOSE, __FA_DUP2 };
@@ -56,6 +60,8 @@ static inline __attribute__((__unused__))
 int posix_spawnattr_setflags(posix_spawnattr_t *a, short f) { (*a)->flags = f; return 0; }
 static inline __attribute__((__unused__))
 int posix_spawnattr_setsigmask(posix_spawnattr_t *a, const sigset_t *m) { (*a)->sigmask = *m; return 0; }
+static inline __attribute__((__unused__))
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *a, const sigset_t *d) { (*a)->sigdefault = *d; return 0; }
 static inline __attribute__((__unused__))
 int posix_spawnattr_setpgroup(posix_spawnattr_t *a, pid_t pg) { (*a)->pgroup = pg; return 0; }
 
@@ -142,6 +148,15 @@ int posix_spawn(pid_t *pid, const char *path,
       if ((ap->flags & POSIX_SPAWN_SETSIGMASK) &&
           sigprocmask(SIG_SETMASK, &ap->sigmask, 0) < 0)
         __cmake_spawn_fail(err_pipe[1]);
+      if (ap->flags & POSIX_SPAWN_SETSIGDEF) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = SIG_DFL;
+        for (int s = 1; s < NSIG; ++s) {
+          if (sigismember(&ap->sigdefault, s) == 1)
+            sigaction(s, &sa, 0);
+        }
+      }
     }
     if (fa && *fa) {
       struct __fa_act *act = (*fa)->head;
