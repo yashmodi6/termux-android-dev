@@ -23,47 +23,41 @@
 curl -fsSL https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/setup.sh | bash
 ```
 
-For manual step-by-step installation, see [MANUAL.md](MANUAL.md).
-
-### Selective / Pinned Install
+Then accept SDK licenses and install an Android API platform:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/setup.sh -o setup.sh
-bash setup.sh --sdk --flutter
+sdkmanager --licenses && sdkmanager "platforms;android-36"
 ```
 
-- `--sdk` / `--ndk` / `--cmake` / `--flutter` — install only selected components (default: all)
-- Pin a version with `=<ver>` (e.g. `--sdk=37.0.0`, `--ndk=r30`, `--cmake=4.1.2`, `--flutter=3.51.0-0.2.pre`)
+Prefer step-by-step commands? See [MANUAL.md](MANUAL.md).
+
+### What `setup.sh` does
+- Installs `openjdk-21`, `gradle`, and Termux tools.
+- Downloads, SHA-256 verifies, and extracts SDK, NDK, CMake, and Flutter into `$PREFIX/opt/`.
+- Links `sdkmanager`, `adb`, `flutter`, and `dart` to `$PREFIX/bin/`.
+- Configures Gradle globally (`~/.gradle/gradle.properties` + `~/.gradle/init.d/termux-android.gradle`).
+
+### Options
+
+| Flag | Description |
+|---|---|
+| *(none)* | Install all components (latest) |
+| `--sdk[=<ver>]` | Android SDK (`--sdk` or `--sdk=37.0.0`) |
+| `--ndk[=<ver>]` | Android NDK (`--ndk` or `--ndk=r30`) |
+| `--cmake[=<ver>]` | CMake & Ninja (`--cmake` or `--cmake=4.1.2`) |
+| `--flutter[=<ver>]` | Flutter SDK (`--flutter` or `--flutter=3.51.0-0.2.pre`) |
+| `--force` | Reinstall even if already up to date |
 
 ## Usage
 
-### Gradle
-
-Add to `local.properties`:
-
-```properties
-sdk.dir=/data/data/com.termux/files/usr/opt/android-sdk
-ndk.dir=/data/data/com.termux/files/usr/opt/android-ndk
-cmake.dir=/data/data/com.termux/files/usr/opt/android-cmake/4.1.2
-```
-
 ```bash
+export ANDROID_HOME="$PREFIX/opt/android-sdk"
 ./gradlew assembleDebug --no-daemon
-./gradlew assembleRelease --no-daemon
-```
-
-### Flutter
-
-```bash
-flutter create myapp && cd myapp
-flutter build apk --debug --split-per-abi
-flutter build apk --profile
-flutter build apk --release
 ```
 
 ## Updating
 
-Re-run `setup.sh` to update tools (do not run `flutter upgrade`). Update Android APIs via `sdkmanager "platforms;android-36"`.
+Re-run `setup.sh` to update tools (skips already up-to-date components; do not run `flutter upgrade`).
 
 ## Star History
 
