@@ -130,7 +130,6 @@ build_project() {
       -DHAVE_FCHDIR=ON -DHAVE_PIPE=ON -DHAVE_POSIX_SPAWNP=ON
       -DHAVE_FUTIMESAT=OFF -DHAVE_LUTIMES=OFF -DHAVE_NL_LANGINFO=OFF
       -DHAVE_LCHMOD=OFF -DHAVE_MEMMOVE=ON
-      -DENABLE_ICONV=OFF
     )
   fi
   if ! cmake -B "$build_dir" -S "$src_dir" "${cmake_flags[@]}"; then
@@ -154,10 +153,15 @@ sed -i '0,/^  std::string e;$/s@^  std::string e;$@  std::string e;\n#if !define
 sed -i 's@^#\( *\)define CMAKE_CAFILE_FEDORA@  else if (!extra_ca.empty()) {\n    ::CURLcode res = ::curl_easy_setopt(\n      curl, extra_ca_dir ? CURLOPT_CAPATH : CURLOPT_CAINFO, extra_ca.c_str());\n    check_curl_result(res, "Unable to set TLS/SSL Verify CAINFO: ");\n  }\n#\1define CMAKE_CAFILE_FEDORA@' \
     "$ROOTDIR/cmake-$CMAKE_VERSION/Source/cmCurl.cxx" || true
 
-# cmlibarchive: rename fallback arc4random_buf (bionic declares it since API 21)
+# cmlibarchive: rename fallback arc4random_buf (bionic declares it since API 21).
+# Also allow building without iconv on API 24 (Android 7+): bionic only added
+# iconv_open in API 28, and cmlibarchive still guards iconv calls with
+# #ifdef HAVE_ICONV (falling back to UTF-8/ASCII pass-through).
 _la="$ROOTDIR/cmake-$CMAKE_VERSION/Utilities/cmlibarchive/libarchive"
 sed -i 's@^static void arc4random_buf(void \*, size_t);@static void la_arc4random_buf(void *, size_t);\n#define arc4random_buf la_arc4random_buf@' \
     "$_la/archive_random.c" 2>/dev/null || true
+sed -i 's/FATAL_ERROR "iconv is required, but was not found\."/STATUS "iconv not found; building without iconv"/' \
+    "$ROOTDIR/cmake-$CMAKE_VERSION/Utilities/cmlibarchive/CMakeLists.txt" 2>/dev/null || true
 
 # cmlibuv & cmAffinity: Android bionic carve-outs
 sed -i 's/#if defined(__linux__) || defined(__FreeBSD__)/#if (defined(__linux__) || defined(__FreeBSD__)) \&\& !defined(__ANDROID__)/' \
