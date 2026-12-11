@@ -13,6 +13,7 @@ INSTALL_NDK=false
 INSTALL_CMAKE=false
 INSTALL_FLUTTER=false
 SELECTIVE=false
+FORCE=false
 
 SDK_TAG="${SDK_TAG:-}"
 NDK_TAG="${NDK_TAG:-}"
@@ -42,6 +43,7 @@ Pass component flags to install only what you need (optionally pinned with =<ver
   --ndk[=<ver>]       Install Android NDK (e.g. --ndk or --ndk=r30)
   --cmake[=<ver>]     Install Android CMake (e.g. --cmake or --cmake=4.1.2)
   --flutter[=<ver>]   Install Flutter SDK (e.g. --flutter or --flutter=3.51.0-0.2.pre)
+  --force             Re-download and reinstall even if the same tag is installed
   -h, --help          Show this help message
 EOF
 }
@@ -64,6 +66,7 @@ while [ $# -gt 0 ]; do
         --cmake=*)     INSTALL_CMAKE=true; SELECTIVE=true; CMAKE_TAG="$(normalize_tag "cmake-" "${1#*=}")"; shift ;;
         --flutter)     INSTALL_FLUTTER=true; SELECTIVE=true; shift ;;
         --flutter=*)   INSTALL_FLUTTER=true; SELECTIVE=true; FLUTTER_TAG="$(normalize_tag "flutter-" "${1#*=}")"; shift ;;
+        --force)       FORCE=true; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "Unknown option: $1" ;;
     esac
@@ -125,51 +128,66 @@ download_and_verify() {
     fi
 }
 
+is_up_to_date() {
+    local dir="$1" tag="$2"
+    [ "$FORCE" = false ] && [ -d "$dir" ] && [ -f "$dir/.release-tag" ] && [ "$(cat "$dir/.release-tag")" = "$tag" ]
+}
+
 # 1. Android SDK
 if [ "$INSTALL_SDK" = true ]; then
     [ -n "$SDK_TAG" ] || SDK_TAG="$(resolve_tag "sdk-")"
     SDK_DIR="$PREFIX/opt/android-sdk"
-    SDK_URL="https://github.com/${REPO}/releases/download/${SDK_TAG}/${SDK_TAG}-aarch64.tar.xz"
-    SDK_ARCHIVE="$TMPDIR/android-sdk.tar.xz"
+    if is_up_to_date "$SDK_DIR" "$SDK_TAG"; then
+        ok "Android SDK ($SDK_TAG) already installed, skipping"
+    else
+        SDK_URL="https://github.com/${REPO}/releases/download/${SDK_TAG}/${SDK_TAG}-aarch64.tar.xz"
+        SDK_ARCHIVE="$TMPDIR/android-sdk.tar.xz"
 
-    download_and_verify "$SDK_URL" "$SDK_ARCHIVE" "${SDK_URL}.sha256"
-    log "Extracting Android SDK ($SDK_TAG)..."
-    rm -rf "$SDK_DIR"
-    mkdir -p "$SDK_DIR"
-    tar -xJf "$SDK_ARCHIVE" -C "$SDK_DIR" --strip-components=1
-    rm -f "$SDK_ARCHIVE"
+        download_and_verify "$SDK_URL" "$SDK_ARCHIVE" "${SDK_URL}.sha256"
+        log "Extracting Android SDK ($SDK_TAG)..."
+        rm -rf "$SDK_DIR"
+        mkdir -p "$SDK_DIR"
+        tar -xJf "$SDK_ARCHIVE" -C "$SDK_DIR" --strip-components=1
+        rm -f "$SDK_ARCHIVE"
 
-    if [ -d "$SDK_DIR/cmdline-tools/bin" ]; then
-        mkdir -p "$SDK_DIR/cmdline-tools/latest"
-        for f in "$SDK_DIR"/cmdline-tools/*; do
-            [ "$(basename "$f")" = "latest" ] || mv "$f" "$SDK_DIR/cmdline-tools/latest/"
-        done
-    fi
+        if [ -d "$SDK_DIR/cmdline-tools/bin" ]; then
+            mkdir -p "$SDK_DIR/cmdline-tools/latest"
+            for f in "$SDK_DIR"/cmdline-tools/*; do
+                [ "$(basename "$f")" = "latest" ] || mv "$f" "$SDK_DIR/cmdline-tools/latest/"
+            done
+        fi
 
-    if [ -d "$SDK_DIR/cmdline-tools/latest/bin" ]; then
-        termux-fix-shebang "$SDK_DIR"/cmdline-tools/latest/bin/*
-        ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$PREFIX/bin/sdkmanager"
+        if [ -d "$SDK_DIR/cmdline-tools/latest/bin" ]; then
+            termux-fix-shebang "$SDK_DIR"/cmdline-tools/latest/bin/*
+            ln -sf "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "$PREFIX/bin/sdkmanager"
+        fi
+        if [ -x "$SDK_DIR/platform-tools/adb" ]; then
+            ln -sf "$SDK_DIR/platform-tools/adb" "$PREFIX/bin/adb"
+        fi
+        echo "$SDK_TAG" > "$SDK_DIR/.release-tag"
+        ok "Android SDK installed at $SDK_DIR"
     fi
-    if [ -x "$SDK_DIR/platform-tools/adb" ]; then
-        ln -sf "$SDK_DIR/platform-tools/adb" "$PREFIX/bin/adb"
-    fi
-    ok "Android SDK installed at $SDK_DIR"
 fi
 
 # 2. Android NDK
 if [ "$INSTALL_NDK" = true ]; then
     [ -n "$NDK_TAG" ] || NDK_TAG="$(resolve_tag "ndk-")"
     NDK_DIR="$PREFIX/opt/android-ndk"
-    NDK_URL="https://github.com/${REPO}/releases/download/${NDK_TAG}/${NDK_TAG}-aarch64.tar.xz"
-    NDK_ARCHIVE="$TMPDIR/android-ndk.tar.xz"
+    if is_up_to_date "$NDK_DIR" "$NDK_TAG"; then
+        ok "Android NDK ($NDK_TAG) already installed, skipping"
+    else
+        NDK_URL="https://github.com/${REPO}/releases/download/${NDK_TAG}/${NDK_TAG}-aarch64.tar.xz"
+        NDK_ARCHIVE="$TMPDIR/android-ndk.tar.xz"
 
-    download_and_verify "$NDK_URL" "$NDK_ARCHIVE" "${NDK_URL}.sha256"
-    log "Extracting Android NDK ($NDK_TAG)..."
-    rm -rf "$NDK_DIR"
-    mkdir -p "$NDK_DIR"
-    tar -xJf "$NDK_ARCHIVE" -C "$NDK_DIR" --strip-components=1
-    rm -f "$NDK_ARCHIVE"
-    ok "Android NDK installed at $NDK_DIR"
+        download_and_verify "$NDK_URL" "$NDK_ARCHIVE" "${NDK_URL}.sha256"
+        log "Extracting Android NDK ($NDK_TAG)..."
+        rm -rf "$NDK_DIR"
+        mkdir -p "$NDK_DIR"
+        tar -xJf "$NDK_ARCHIVE" -C "$NDK_DIR" --strip-components=1
+        rm -f "$NDK_ARCHIVE"
+        echo "$NDK_TAG" > "$NDK_DIR/.release-tag"
+        ok "Android NDK installed at $NDK_DIR"
+    fi
 fi
 
 # 3. Android CMake
@@ -178,16 +196,21 @@ if [ "$INSTALL_CMAKE" = true ]; then
     CMAKE_VER="${CMAKE_TAG#cmake-}"
     CMAKE_ROOT="$PREFIX/opt/android-cmake"
     CMAKE_DIR="$CMAKE_ROOT/$CMAKE_VER"
-    CMAKE_URL="https://github.com/${REPO}/releases/download/${CMAKE_TAG}/${CMAKE_TAG}-aarch64.tar.xz"
-    CMAKE_ARCHIVE="$TMPDIR/android-cmake.tar.xz"
+    if is_up_to_date "$CMAKE_DIR" "$CMAKE_TAG"; then
+        ok "Android CMake ($CMAKE_TAG) already installed, skipping"
+    else
+        CMAKE_URL="https://github.com/${REPO}/releases/download/${CMAKE_TAG}/${CMAKE_TAG}-aarch64.tar.xz"
+        CMAKE_ARCHIVE="$TMPDIR/android-cmake.tar.xz"
 
-    download_and_verify "$CMAKE_URL" "$CMAKE_ARCHIVE" "${CMAKE_URL}.sha256"
-    log "Extracting Android CMake ($CMAKE_VER)..."
-    rm -rf "$CMAKE_DIR"
-    mkdir -p "$CMAKE_ROOT"
-    tar -xJf "$CMAKE_ARCHIVE" -C "$CMAKE_ROOT"
-    rm -f "$CMAKE_ARCHIVE"
-    ok "Android CMake installed at $CMAKE_DIR"
+        download_and_verify "$CMAKE_URL" "$CMAKE_ARCHIVE" "${CMAKE_URL}.sha256"
+        log "Extracting Android CMake ($CMAKE_VER)..."
+        rm -rf "$CMAKE_DIR"
+        mkdir -p "$CMAKE_ROOT"
+        tar -xJf "$CMAKE_ARCHIVE" -C "$CMAKE_ROOT"
+        rm -f "$CMAKE_ARCHIVE"
+        echo "$CMAKE_TAG" > "$CMAKE_DIR/.release-tag"
+        ok "Android CMake installed at $CMAKE_DIR"
+    fi
 fi
 
 # 4. Flutter SDK
@@ -195,29 +218,29 @@ if [ "$INSTALL_FLUTTER" = true ]; then
     [ -n "$FLUTTER_TAG" ] || FLUTTER_TAG="$(resolve_tag "flutter-")"
     FLUTTER_VER="${FLUTTER_TAG#flutter-}"
     FLUTTER_DIR="$PREFIX/opt/flutter"
-    FLUTTER_URL="https://github.com/${REPO}/releases/download/${FLUTTER_TAG}/${FLUTTER_TAG}-aarch64.tar.xz"
-    FLUTTER_ARCHIVE="$TMPDIR/flutter.tar.xz"
+    if is_up_to_date "$FLUTTER_DIR" "$FLUTTER_TAG"; then
+        ok "Flutter ($FLUTTER_TAG) already installed, skipping"
+    else
+        FLUTTER_URL="https://github.com/${REPO}/releases/download/${FLUTTER_TAG}/${FLUTTER_TAG}-aarch64.tar.xz"
+        FLUTTER_ARCHIVE="$TMPDIR/flutter.tar.xz"
 
-    download_and_verify "$FLUTTER_URL" "$FLUTTER_ARCHIVE" "${FLUTTER_URL}.sha256"
+        download_and_verify "$FLUTTER_URL" "$FLUTTER_ARCHIVE" "${FLUTTER_URL}.sha256"
 
-    log "Extracting Flutter SDK..."
-    rm -rf "$FLUTTER_DIR"
-    tar -xJf "$FLUTTER_ARCHIVE" -C "$PREFIX/opt"
-    rm -f "$FLUTTER_ARCHIVE"
+        log "Extracting Flutter SDK..."
+        rm -rf "$FLUTTER_DIR"
+        tar -xJf "$FLUTTER_ARCHIVE" -C "$PREFIX/opt"
+        rm -f "$FLUTTER_ARCHIVE"
 
-    cat > "$PREFIX/bin/flutter" <<EOF
-#!/data/data/com.termux/files/usr/bin/bash
-exec "$FLUTTER_DIR/bin/flutter" "\$@"
-EOF
-    chmod +x "$PREFIX/bin/flutter"
-    chmod -R 755 "$FLUTTER_DIR/bin"
+        ln -sf "$FLUTTER_DIR/bin/flutter" "$PREFIX/bin/flutter"
+        ln -sf "$FLUTTER_DIR/bin/dart" "$PREFIX/bin/dart"
+        chmod -R 755 "$FLUTTER_DIR/bin"
 
-    if [ -d "$PREFIX/opt/android-sdk" ]; then
-        "$PREFIX/bin/flutter" config --android-sdk "$PREFIX/opt/android-sdk" || true
-        log "Accepting Android SDK licenses..."
-        yes | "$PREFIX/bin/flutter" doctor --android-licenses >/dev/null 2>&1 || true
+        if [ -d "$PREFIX/opt/android-sdk" ]; then
+            "$PREFIX/bin/flutter" config --android-sdk "$PREFIX/opt/android-sdk" || true
+        fi
+        echo "$FLUTTER_TAG" > "$FLUTTER_DIR/.release-tag"
+        ok "Flutter installed at $FLUTTER_DIR"
     fi
-    ok "Flutter installed at $FLUTTER_DIR"
 fi
 
 # 5. Global Gradle init script (automatic aapt2FromMavenOverride)
@@ -233,8 +256,7 @@ ok "Gradle init script installed"
 
 echo
 echo -e "${BOLD}${GREEN}Setup complete!${RESET}"
-echo -e "Verify with:"
-echo -e "  java -version"
-echo -e "  gradle --version"
-echo -e "  sdkmanager --version"
+echo -e "Next steps:"
+[ "$INSTALL_SDK" = true ] && echo -e "  sdkmanager --licenses && sdkmanager \"platforms;android-36\""
 [ "$INSTALL_FLUTTER" = true ] && echo -e "  flutter doctor -v"
+echo -e "  java -version && gradle --version"
