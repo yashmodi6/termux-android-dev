@@ -1,20 +1,53 @@
 // Global Gradle init script for Termux (aarch64)
 // Installed at: ~/.gradle/init.d/termux-android.gradle
-// Automatically overrides Maven's x86_64 aapt2 with Termux's aarch64 aapt2.
+// Automatically configures aapt2FromMavenOverride, buildToolsVersion, ndkVersion, and ndkPath.
 
 def prefix = System.getenv("PREFIX") ?: "/data/data/com.termux/files/usr"
-def buildToolsRoot = new File("${prefix}/opt/android-sdk/build-tools")
+def sdkDir = new File("${prefix}/opt/android-sdk")
+def buildToolsRoot = new File(sdkDir, "build-tools")
+def ndkDir = new File("${prefix}/opt/android-ndk")
 
+String latestBuildTools = null
+String aapt2Bin = null
 if (buildToolsRoot.isDirectory()) {
     def versions = buildToolsRoot.listFiles()
         ?.findAll { it.isDirectory() && new File(it, "aapt2").canExecute() }
         ?.sort { a, b -> b.name <=> a.name }
-
     if (versions && !versions.isEmpty()) {
-        def aapt2Bin = new File(versions[0], "aapt2").absolutePath
-        gradle.beforeProject { project ->
-            if (!project.hasProperty("android.aapt2FromMavenOverride")) {
-                project.extensions.extraProperties.set("android.aapt2FromMavenOverride", aapt2Bin)
+        latestBuildTools = versions[0].name
+        aapt2Bin = new File(versions[0], "aapt2").absolutePath
+    }
+}
+
+String installedNdkVersion = null
+def ndkProps = new File(ndkDir, "source.properties")
+if (ndkProps.isFile()) {
+    ndkProps.eachLine { line ->
+        def m = (line =~ /^Pkg\.Revision\s*=\s*(.+)$/)
+        if (m.matches()) {
+            installedNdkVersion = m.group(1).trim()
+        }
+    }
+}
+
+gradle.beforeProject { project ->
+    if (aapt2Bin && !project.hasProperty("android.aapt2FromMavenOverride")) {
+        project.extensions.extraProperties.set("android.aapt2FromMavenOverride", aapt2Bin)
+    }
+
+    ["com.android.application", "com.android.library"].each { pluginId ->
+        project.plugins.withId(pluginId) {
+            def androidExt = project.extensions.findByName("android")
+            if (androidExt != null) {
+                if (latestBuildTools && androidExt.metaClass.hasProperty(androidExt, "buildToolsVersion")) {
+                    androidExt.buildToolsVersion = latestBuildTools
+                }
+                if (installedNdkVersion && androidExt.metaClass.hasProperty(androidExt, "ndkVersion")) {
+                    androidExt.ndkVersion = installedNdkVersion
+                }
+                if (ndkDir.isDirectory() && androidExt.metaClass.hasProperty(androidExt, "ndkPath")) {
+                    androidExt.ndkPath = ndkDir.absolutePath
+                }
             }
         }
     }
