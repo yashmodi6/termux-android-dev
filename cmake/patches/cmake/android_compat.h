@@ -60,6 +60,7 @@ static inline __attribute__((__unused__))
 int posix_spawnattr_setflags(posix_spawnattr_t *a, short f) { (*a)->flags = f; return 0; }
 static inline __attribute__((__unused__))
 int posix_spawnattr_setsigmask(posix_spawnattr_t *a, const sigset_t *m) { (*a)->sigmask = *m; return 0; }
+/* Needed by CMake 4.5+ cmlibuv (process.c) when targeting bionic API < 28. */
 static inline __attribute__((__unused__))
 int posix_spawnattr_setsigdefault(posix_spawnattr_t *a, const sigset_t *d) { (*a)->sigdefault = *d; return 0; }
 static inline __attribute__((__unused__))
@@ -220,6 +221,20 @@ int posix_spawnp(pid_t *pid, const char *file,
   free(path_copy);
   return ret;
 }
+
+/* Bionic added nl_langinfo in API 26; CMake 4.5+ calls nl_langinfo(CODESET)
+ * in cmCMakeHostSystemInformationCommand even with -DHAVE_NL_LANGINFO=OFF.
+ * Termux/Android uses UTF-8, so returning "UTF-8" for CODESET is safe. */
+#if !defined(__ANDROID_API__) || __ANDROID_API__ < 26
+#include <langinfo.h>
+#ifndef CODESET
+#define CODESET 0
+#endif
+static inline __attribute__((__unused__))
+char *nl_langinfo(nl_item item) {
+  return (item == CODESET) ? (char *)"UTF-8" : (char *)"";
+}
+#endif /* __ANDROID_API__ < 26 */
 
 #endif /* __ANDROID__ && API < 28 */
 #endif /* CMAKE_ANDROID_COMPAT_H */
