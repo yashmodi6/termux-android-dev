@@ -130,6 +130,7 @@ build_project() {
       -DHAVE_FCHDIR=ON -DHAVE_PIPE=ON -DHAVE_POSIX_SPAWNP=ON
       -DHAVE_FUTIMESAT=OFF -DHAVE_LUTIMES=OFF -DHAVE_NL_LANGINFO=OFF
       -DHAVE_LCHMOD=OFF -DHAVE_MEMMOVE=ON
+      -DENABLE_ICONV=OFF
     )
   fi
   if ! cmake -B "$build_dir" -S "$src_dir" "${cmake_flags[@]}"; then
