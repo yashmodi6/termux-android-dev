@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
 done
 
 log "Removing SDK, NDK, CMake, and Flutter..."
-rm -rf "$PREFIX/opt/android-sdk" "$PREFIX/opt/flutter"
+rm -rf "$PREFIX/opt/android-sdk" "$PREFIX/opt/android-ndk" "$PREFIX/opt/android-cmake" "$PREFIX/opt/flutter"
 
 log "Removing symlinks from $PREFIX/bin..."
 rm -f "$PREFIX/bin/sdkmanager" "$PREFIX/bin/adb" "$PREFIX/bin/flutter" "$PREFIX/bin/dart"
@@ -41,8 +41,8 @@ if [ -f "$HOME/.gradle/gradle.properties" ]; then
     sed -i '/^android\.aapt2FromMavenOverride=/d' "$HOME/.gradle/gradle.properties"
 fi
 
-log "Removing Gradle, Android, and Pub caches..."
-rm -rf "$HOME/.gradle/caches" "$HOME/.android" "$HOME/.pub-cache"
+log "Removing Gradle, Android, Flutter, and Pub caches..."
+rm -rf "$HOME/.gradle/caches" "$HOME/.android" "$HOME/.config/flutter" "$HOME/.dart-tool" "$HOME/.pub-cache"
 
 echo
 ok "${BOLD}Uninstall complete!${RESET}"
