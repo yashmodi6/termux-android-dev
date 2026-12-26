@@ -59,6 +59,14 @@ export ANDROID_HOME="$PREFIX/opt/android-sdk"
 
 Re-run `setup.sh` to update tools (skips already up-to-date components; do not run `flutter upgrade`).
 
+## Uninstall
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yashmodi6/termux-android-dev/main/uninstall.sh | bash
+```
+
+Removes installed tools, `$PREFIX/bin/` symlinks, global Gradle overrides, and Gradle/Android/Pub caches.
+
 ## Star History
 
 <p align="center">
