@@ -29,20 +29,30 @@ if (ndkProps.isFile()) {
 }
 
 gradle.beforeProject { project ->
-    ["com.android.application", "com.android.library"].each { pluginId ->
-        project.plugins.withId(pluginId) {
-            def androidExt = project.extensions.findByName("android")
-            if (androidExt != null) {
-                if (latestBuildTools && androidExt.metaClass.hasProperty(androidExt, "buildToolsVersion")) {
-                    androidExt.buildToolsVersion = latestBuildTools
-                }
-                if (installedNdkVersion && androidExt.metaClass.hasProperty(androidExt, "ndkVersion")) {
-                    androidExt.ndkVersion = installedNdkVersion
-                }
-                def localProps = project.rootProject.file("local.properties")
-                def hasNdkDir = localProps.isFile() && localProps.text.contains("ndk.dir=")
-                if (!hasNdkDir && ndkDir.isDirectory() && androidExt.metaClass.hasProperty(androidExt, "ndkPath")) {
-                    androidExt.ndkPath = ndkDir.absolutePath
+    // Register afterEvaluate BEFORE any Android plugin is applied so this runs
+    // after the project's build script (which may set ndkVersion = flutter.ndkVersion)
+    // and BEFORE AGP's BasePlugin.afterEvaluate validates the NDK and creates tasks.
+    project.afterEvaluate {
+        ["com.android.application", "com.android.library"].each { pluginId ->
+            if (project.plugins.hasPlugin(pluginId)) {
+                def androidExt = project.extensions.findByName("android")
+                if (androidExt != null) {
+                    if (latestBuildTools && androidExt.metaClass.hasProperty(androidExt, "buildToolsVersion")) {
+                        androidExt.buildToolsVersion = latestBuildTools
+                    }
+                    if (installedNdkVersion && androidExt.metaClass.hasProperty(androidExt, "ndkVersion")) {
+                        androidExt.ndkVersion = installedNdkVersion
+                    }
+                    def localPropsFile = project.rootProject.file("local.properties")
+                    def hasNdkDir = false
+                    if (localPropsFile.isFile()) {
+                        def props = new Properties()
+                        localPropsFile.withInputStream { props.load(it) }
+                        hasNdkDir = props.getProperty("ndk.dir") != null && !props.getProperty("ndk.dir").trim().isEmpty()
+                    }
+                    if (!hasNdkDir && ndkDir.isDirectory() && androidExt.metaClass.hasProperty(androidExt, "ndkPath")) {
+                        androidExt.ndkPath = ndkDir.absolutePath
+                    }
                 }
             }
         }
