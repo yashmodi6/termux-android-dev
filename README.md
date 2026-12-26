@@ -48,13 +48,6 @@ Prefer step-by-step commands? See [MANUAL.md](MANUAL.md).
 | `--flutter[=<ver>]` | Flutter SDK (`--flutter` or `--flutter=3.51.0-0.2.pre`) |
 | `--force` | Reinstall even if already up to date |
 
-## Usage
-
-```bash
-export ANDROID_HOME="$PREFIX/opt/android-sdk"
-./gradlew assembleDebug --no-daemon
-```
-
 ## Updating
 
 Re-run `setup.sh` to update tools (skips already up-to-date components; do not run `flutter upgrade`).

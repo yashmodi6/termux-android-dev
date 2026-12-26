@@ -264,6 +264,7 @@ ok "Gradle configured"
 echo
 echo -e "${BOLD}${GREEN}Setup complete!${RESET}"
 echo -e "Next steps:"
+[ "$INSTALL_SDK" = true ] && echo -e "  export ANDROID_HOME=\"\$PREFIX/opt/android-sdk\""
 [ "$INSTALL_SDK" = true ] && echo -e "  sdkmanager --licenses && sdkmanager \"platforms;android-36\""
 [ "$INSTALL_FLUTTER" = true ] && echo -e "  flutter doctor -v"
 echo -e "  java -version && gradle --version"
